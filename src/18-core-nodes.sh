@@ -51,8 +51,10 @@ NoBrand-OneClick ${SCRIPT_VERSION} — Multi-Ingress / Mieru / Snell v4 / v5 / v
     --ingress-profile PROFILE
     --mtu --traffic-pattern --low-entropy --multiplexing --handshake-mode
 
-  nobrand snell install --name NAME [--version 4|5|6] [--port PORT] [--quic off]
+  nobrand snell install --name NAME [--version 4|5|6] [--port PORT] [--quic off] [--psk PSK]
       [--advertise-host HOST --advertise-port PORT | --advertise-auto] [-y]
+      仅新装 v6 时默认启用 Lucky PSK（推荐，ASCII 策略，48 位）。算法来自 Akira。
+      [--psk-profile ascii|popcount] [--psk-length 32|48]
   nobrand snell show|status|doctor|start|stop|restart|remove [--name NAME]
   nobrand snell export --name NAME [--format json|surge|sing-box|mihomo]
   nobrand snell set-port --name NAME --port PORT
@@ -129,7 +131,7 @@ NoBrand-OneClick ${SCRIPT_VERSION} — Multi-Ingress / Mieru / Snell v4 / v5 / v
   nobrand forward import FILE
 
 说明:
-  - Snell 支持 v4、v5（默认）、v6；不支持 QUIC Proxy Mode。
+  - Snell 支持 v4、v5（默认）、v6。v4 和 v5 沿用随机 PSK，不参与筛选。各版本均不支持 QUIC Proxy Mode。
   - 普通代理由一个固定 Splicore ${SPLICORE_VERSION} daemon 管理，安装支持 Linux amd64。
   - SOCKS5 强制 RFC 1929 用户名密码认证，支持 TCP CONNECT，UDP 默认关闭。
   - 非回环 SOCKS5 使用明文凭据与流量，请确认可信线路或访问控制后使用 --allow-cleartext-remote。

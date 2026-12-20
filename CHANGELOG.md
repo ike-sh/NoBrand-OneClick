@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.4.0 - 2026-12-20
+
+- 新建 Snell v6 节点时，菜单和命令行默认启用并推荐 Lucky PSK。筛选算法来自 **Akira**，默认使用 ASCII 策略生成 48 位字母数字密钥。
+- 新装 v6 可用 `--psk-profile popcount` 切换策略，或用 `--psk-length 32` 调整长度。手动指定 `--psk` 时直接使用原值。
+- 省略 Snell 版本仍安装 v5。v4 和 v5 沿用原有随机密钥生成方式，升级管理器不会更换已有节点的 PSK。
+
 ## 4.3.0 - 2026-11-28
 
 - Linux AMD64 单内核升级至 Splicore v0.6.7。旧版数据库需要显式确认首次 Commit Witness 基线；整代备份与回滚保留数据库、主密钥及匹配的 witness。

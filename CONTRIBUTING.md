@@ -10,7 +10,7 @@ NoBrand-OneClick 3.0.0 是 clean-break 架构。所有变更必须同时维护�
 - 唯一权威 state：`/var/lib/nobrand-oneclick/`，且 `schema_version=3`
 - 旧 Mieru/NoBrand state 只检测并 fail closed，不读取、不导入、不转换、不删除
 - 真正上游 Mieru runtime 可以名为 `mita`，但不得成为管理 wrapper
-- Snell 只支持 v4/v5；v1/v2/v3/v6 不得有隐藏入口
+- Snell 支持 v4/v5/v6，默认安装 v5。仅新装 v6 且未指定 PSK 时默认使用 Akira 的 Lucky PSK 算法
 - Hysteria2 与 VLESS/Sudoku 的 wire 语义不得重新设计
 - 统一卸载只能删除 NoBrand 3 ownership 明确记录的资源
 
@@ -44,7 +44,7 @@ git diff --check
 - schema v3 与 legacy fail-closed
 - transport-aware allocator 与 xx00 reservation
 - Display Endpoint runtime isolation
-- Snell v4/v5 与 v5 QUIC ownership
+- Snell v4/v5 的随机 PSK、v6 新装筛选、手动指定密钥和已有节点的密钥保留
 - HY2/VLESS canonical golden config、Splicore 原生流量及明确标识的客户端互通验证；生产路径禁止 Xray 服务端
 - rollback、backup boundary 与 unified uninstall ownership
 - deterministic two-build hash

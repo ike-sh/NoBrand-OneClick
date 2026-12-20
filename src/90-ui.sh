@@ -380,14 +380,15 @@ snell_menu_service() {
 }
 
 snell_menu_loop() {
-  local choice="" confirm="" SNELL_NAME="" SNELL_ACTION="" SNELL_VERSION=5 SNELL_PSK="" SNELL_QUIC_PROXY=""
+  local choice="" confirm="" SNELL_NAME="" SNELL_ACTION="" SNELL_VERSION="$SNELL_VERSION" SNELL_PSK="" SNELL_QUIC_PROXY=""
+  local SNELL_PSK_PROFILE="" SNELL_PSK_LENGTH=""
   local PORT="" PORT_CLI=0 ADVERTISE_HOST="" ADVERTISE_PORT="" ADVERTISE_CLI=0 ADVERTISE_AUTO_REQUESTED=0 YES=0
   trap - ERR
   while true; do
     nobrand_menu_selection_clear
     msg ''
     msg '========== Snell =========='
-    t '  1) 安装 Snell v6' '  1) Install Snell v6'
+    t '  1) 安装 Snell v6（默认启用 Lucky PSK，推荐）' '  1) Install Snell v6 (Lucky PSK enabled by default, recommended)'
     t '  2) 安装 Snell v5' '  2) Install Snell v5'
     t '  3) 安装 Snell v4' '  3) Install Snell v4'
     t '  4) 查看 Snell 节点' '  4) Show Snell nodes'

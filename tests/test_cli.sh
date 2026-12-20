@@ -79,6 +79,10 @@ assert_eq 'user-add|bob|||0|0' \
 assert_eq 'user-add|bob|edge.example.com||1|0' \
   "$(parse_mieru_user_add --user bob --advertise-host edge.example.com -y)" \
   'Mieru user-add host-only non-interactive CLI parsing'
+for action in install add create; do
+  snell="$(parse install-nobrand.sh snell "$action" --name alice --port 3611 --advertise-auto -y)"
+  assert_eq 'nobrand-snell|install|5|alice|||1|1||0|||||' "$snell" "Snell $action keeps the v5 default"
+done
 snell="$(parse install-nobrand.sh snell install --name alice --version 5 --port 3611 --advertise-auto -y)"
 assert_eq 'nobrand-snell|install|5|alice|||1|1||0|||||' "$snell" 'Snell CLI parser default QUIC'
 for version in 4 5 6; do
@@ -140,6 +144,23 @@ if parse install-nobrand.sh snell install --name bad --version 1 --advertise-aut
 fi
 assert_contains "$(parse install-nobrand.sh snell v6 --name alpha)" 'nobrand-snell|install|6|alpha|' 'Snell v6 alias'
 assert_contains "$(parse install-nobrand.sh snell install --name alpha --version 6)" 'nobrand-snell|install|6|alpha|' 'Snell --version 6'
+snell_selection="$(bash -c '
+  MITA_SOURCE_ONLY=1
+  installer="$1"; shift
+  source "$installer"
+  nb_splicore_python() {
+    python3 -c "import os; print(os.environ[\"SNELL_PSK_PROFILE\"], os.environ[\"SNELL_PSK_LENGTH\"])"
+  }
+  nb_splicore_call protocol
+' test "$TEST_ROOT/install-nobrand.sh" snell install --psk-profile popcount --psk-length 32 --version 6)"
+assert_eq 'popcount 32' "$snell_selection" 'Snell v6 selector options reach the Python adapter'
+assert_contains "$(parse nobrand snell v6 --psk-length 48 --psk-profile ascii)" 'nobrand-snell|install|6|' 'v6 selection alias'
+for args in 'install --psk-profile ascii' 'v4 --psk-length 32' 'v5 --psk-profile ascii' 'status --version 6 --psk-length 48' \
+  'v6 --psk-length 64' 'v6 --psk-profile unknown' 'v6 --psk-profile' 'v6 --psk-length' \
+  'v6 --psk manual-test-only --psk-profile ascii' 'v6 --psk-length 32 --psk manual-test-only'; do
+  # shellcheck disable=SC2086
+  if parse nobrand snell $args >/dev/null 2>&1; then fail "invalid Snell PSK arguments accepted: $args"; fi
+done
 if parse install-nobrand.sh snell install --name bad --version 5 --quic >/dev/null 2>&1; then
   fail 'missing --quic value must be rejected'
 fi
@@ -172,6 +193,9 @@ fi
 help="$(bash "$TEST_ROOT/install-nobrand.sh" --help)"
 assert_contains "$help" 'NoBrand-OneClick' 'NoBrand help entry'
 assert_contains "$help" 'Snell v4 / v5 / v6' 'NoBrand Snell versions'
+assert_contains "$help" 'v5（默认）' 'Snell default version in CLI help'
+assert_contains "$help" '仅新装 v6 时默认启用 Lucky PSK' 'Snell v6 PSK defaults in CLI help'
+assert_contains "$help" '算法来自 Akira' 'Snell v6 PSK algorithm credit'
 assert_contains "$help" 'nobrand ss2022 install' 'NoBrand Shadowsocks 2022 help'
 assert_contains "$help" 'clean install' 'NoBrand clean installation policy'
 assert_contains "$help" 'VLESS + FinalMask + Sudoku' 'NoBrand VLESS help protocol'
@@ -195,20 +219,20 @@ if parse install-nobrand.sh manager upgrade extra >/dev/null 2>&1; then
 fi
 
 version="$(bash "$TEST_ROOT/install-nobrand.sh" --version)"
-assert_eq $'NoBrand-OneClick 4.3.0\n作者: ike' "$version" 'NoBrand Chinese-first version output'
+assert_eq $'NoBrand-OneClick 4.4.0\n作者: ike' "$version" 'NoBrand Chinese-first version output'
 english_version="$(bash -c '
   installer="$1"
   set --
   MITA_SOURCE_ONLY=1 source "$installer"
   LANG_ZH=0 nobrand_version
 ' test "$TEST_ROOT/install-nobrand.sh")"
-assert_eq $'NoBrand-OneClick 4.3.0\nAuthor: ike' "$english_version" \
+assert_eq $'NoBrand-OneClick 4.4.0\nAuthor: ike' "$english_version" \
   'NoBrand English version output'
 mieru_version="$(bash "$TEST_ROOT/install-nobrand.sh" mieru --version)"
-assert_eq $'NoBrand-OneClick Mieru 4.3.0\n作者: ike' "$mieru_version" \
+assert_eq $'NoBrand-OneClick Mieru 4.4.0\n作者: ike' "$mieru_version" \
   'Mieru Chinese-first version output'
 mieru_english_version="$(bash "$TEST_ROOT/install-nobrand.sh" mieru --lang en --version)"
-assert_eq $'NoBrand-OneClick Mieru 4.3.0\nAuthor: ike' "$mieru_english_version" \
+assert_eq $'NoBrand-OneClick Mieru 4.4.0\nAuthor: ike' "$mieru_english_version" \
   'Mieru English version output'
 cp "$TEST_ROOT/install-nobrand.sh" "$cli_fixture/nb"
 short_version="$(bash "$cli_fixture/nb" --version)"

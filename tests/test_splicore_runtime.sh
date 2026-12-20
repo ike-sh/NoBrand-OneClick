@@ -7,6 +7,7 @@ trap 'rm -rf -- "$runtime_system_root"' EXIT
 export NOBRAND_SYSTEM_ROOT="$runtime_system_root"
 python3 "$TEST_ROOT/tests/helpers/test_splicore_runtime.py"
 python3 "$TEST_ROOT/tests/helpers/test_protocols_v43.py"
+python3 "$TEST_ROOT/tests/helpers/test_snell_v6_psk.py"
 # Copy the distribution alone: embedded Python/manifest must work without src/.
 source "$TEST_ROOT/tests/testlib.sh"
 workspace="$(mktemp -d)"

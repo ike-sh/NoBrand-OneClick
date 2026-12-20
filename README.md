@@ -4,7 +4,7 @@
 
 支持平台：Linux AMD64 (x86_64)
 
-当前稳定版本：[v4.3.0](https://github.com/ike-sh/NoBrand-OneClick/releases/tag/v4.3.0)。更新内容见 [CHANGELOG](CHANGELOG.md)。
+当前版本 [v4.4.0](https://github.com/ike-sh/NoBrand-OneClick/tree/v4.4.0)。更新内容见 [CHANGELOG](CHANGELOG.md)。
 
 新建 VLESS + Sudoku 默认启用原生 VLESS Encryption，支持完整客户端 JSON 和 JSON 订阅输出。
 
@@ -39,12 +39,11 @@ Mieru 流量伪装、低熵、配额、到期、tc 限速及独立 Mita 版本�
 
 ## 安装和管理
 
-下载并校验 v4.3.0 正式安装器：
+下载并校验 v4.4.0 安装器，然后启动菜单。
 
 ```bash
-curl -fLO https://github.com/ike-sh/NoBrand-OneClick/releases/download/v4.3.0/install-nobrand.sh &&
-curl -fLO https://github.com/ike-sh/NoBrand-OneClick/releases/download/v4.3.0/SHA256SUMS &&
-sha256sum -c SHA256SUMS &&
+curl -fLO https://raw.githubusercontent.com/ike-sh/NoBrand-OneClick/refs/tags/v4.4.0/install-nobrand.sh &&
+echo 'f6f1f64458b75bc6e03a6ba060afc836bc8c338a1fdfdf989436548346173dc6  install-nobrand.sh' | sha256sum -c - &&
 sudo bash install-nobrand.sh
 ```
 
@@ -52,7 +51,7 @@ sudo bash install-nobrand.sh
 
 Alpine Linux 请先安装 `bash` 与 `curl`，然后以 root 身份执行 `bash install-nobrand.sh`。
 
-以下为 v4.3.0 管理命令示例：
+以下示例使用 v4.4.0 管理器。
 
 ```bash
 # 也可先安装管理命令
@@ -94,9 +93,21 @@ sudo nobrand uninstall
 
 添加节点时可选择 TCP（默认）、UDP 或 BOTH。真实监听端口可以手动指定，回车自动分配。已有节点可在 Mieru 菜单选择「修改真实监听端口」，也可运行 `sudo nobrand mieru set-port --name NAME --port PORT`。BOTH 一次更新 TCP 基础端口和 UDP 基础端口加一。独立设置的展示端点保持原值，标记为跟随监听的展示端口同步更新。节点名会用于 Mihomo 和 Mieru 客户端展示。
 
-### Snell 与 Shadowsocks 2022
+### Snell
 
-Snell v4 导出 version 4；v5 给 Surge 导出 5，给 sing-box 和 Mihomo 导出兼容的 4；v6 给 Surge 和 sing-box 导出 6，**不生成 Mihomo v6 配置**。普通 UDP 载荷不等于 QUIC Proxy Mode。v5 内核还占用同号 UDP 监听端口，管理器预留它，但不为 QUIC 打开防火墙或导出配置。这里的格式范围依据 [v0.6.7 Snell 导出器](https://github.com/ike-sh/Splicore/blob/v0.6.7/internal/splicore/exporter/snell.go)；生成 Surge 声明不代表已在 macOS 或 iOS 实机验收。
+**仅新建 Snell v6 节点时默认启用并推荐 Lucky PSK。** 筛选算法来自 **Akira**。在菜单选择「安装 Snell v6」或运行 `nobrand snell install --version 6`，安装器会按 ASCII 策略在本地筛选 48 位字母数字 PSK。
+
+`snell install` 省略版本时仍默认安装 v5。v4 和 v5 沿用原来的随机 PSK 生成方式，不参与筛选。已有节点不会自动升级或更换密钥。
+
+可用 `--psk-profile popcount` 切换筛选策略，用 `--psk-length 32` 改为 32 位。筛选参数仅适用于 v6 新装。手动指定 `--psk` 时沿用原值，不能与筛选参数同时使用。
+
+安装器按 `default` 模式模拟两种大小的首包，每种均须通过 20 轮检查。预览时跳过筛选，正式安装最多尝试 200,000 个候选，达到上限会在部署前报错。
+
+根据 [Splicore v0.6.7 的 Snell 导出规则](https://github.com/ike-sh/Splicore/blob/v0.6.7/internal/splicore/exporter/snell.go)，v4 导出版本 4。v5 为 Surge 导出版本 5，为 sing-box 和 Mihomo 导出兼容的版本 4。v6 为 Surge 和 sing-box 导出版本 6，**不生成 Mihomo v6 配置**。
+
+Snell 支持普通 UDP 转发，不开放 QUIC Proxy Mode。v5 内核还占用同号 UDP 监听端口，管理器会预留该端口，但不会为 QUIC 打开防火墙或导出配置。
+
+### Shadowsocks 2022
 
 `nobrand ss2022` 可创建、改端口/展示入口、轮换密钥、导出和删除节点。AES-128 使用 16 字节密钥，AES-256 与 ChaCha20 使用 32 字节；手动输入必须是标准 Base64，否则拒绝。省略时安全随机生成，轮换后需重新导出。`show`、`status` 和 Doctor 不显示密钥；`nobrand ss2022 export --name edge --format sing-box` 等显式导出包含密钥。仅 TCP 配置请用 Mihomo、sing-box 或通用信息，`ss://` 无法表达此限制。Snell v6 和 SS2022 均为上游 experimental 能力。三种 SS2022 方法均与 sing-box 1.14.1 实通；Mihomo 的 ChaCha20 首轮有一次 TCP 无回显，后续多组冷启动未复现。需要稳妥的 Mihomo 配置可选默认 AES-128；详见[实测记录](docs/V4.3-ACCEPTANCE.md)。
 
@@ -118,10 +129,12 @@ REALITY 目标是一个仅监听回环的原生 guard。guard 只将允许的 co
 
 旧 Xray/Mita 等多内核部署 → 新架构：**不支持自动原地迁移**。新版只读检测并拒绝，不转换或删除旧节点、凭据、服务或防火墙。使用匹配的旧安装器导出、备份并处理旧部署；第三方软件不被接管。
 
-从 v4.2.0 原生部署升级：
+从 v4.3.0 升级到 v4.4.0 时，先备份并下载校验新版安装器，再执行 `sudo bash install-nobrand.sh manager upgrade`。两版使用相同的 Splicore v0.6.7，无需升级内核或重新生成 PSK。
 
-1. 先用旧管理器执行 `sudo nobrand backup create /root/nobrand-pre43.tar.gz`，私下保存备份。
-2. 下载并校验 v4.3.0 安装器，执行 `sudo bash install-nobrand.sh manager upgrade`，先更新管理器。
+从 v4.2.0 原生部署升级时，还需处理旧数据库的 Commit Witness 基线。
+
+1. 先用旧管理器执行 `sudo nobrand backup create /root/nobrand-pre44.tar.gz`，私下保存备份。
+2. 下载并校验 v4.4.0 安装器，执行 `sudo bash install-nobrand.sh manager upgrade`，先更新管理器。
 3. 若旧库尚无 Commit Witness，只在管理员核对并明确接受当前数据库内容后，执行 `sudo nobrand runtime upgrade --acknowledge-current-state`。它只在停服后的候选数据库副本上建立基线，保留原数据库、Vault 主密钥和回滚快照；首次基线不证明过去提交的完整性。遇到待提交、损坏或不匹配的 witness 时，保留现场，不要删除或覆盖它。
 
 升级保留上一代二进制、数据库、密钥和状态用于整代回滚。相同版本和配置通过校验后沿用当前部署。失败的新装恢复到未安装状态，失败的更新恢复上一代。降级到不支持现有节点的内核时，管理器会拒绝操作并保留快照。不要将旧二进制与新库或不同代的 witness 混用。

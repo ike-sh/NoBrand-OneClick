@@ -650,6 +650,33 @@ def listener_transport(node):
     return "tcp" if protocol in TCP_PROTOCOLS else "udp"
 
 
+def snell_install_psk(version, preview):
+    manual = os.environ.get("SNELL_PSK")
+    kind = os.environ.get("SNELL_PSK_PROFILE")
+    length = os.environ.get("SNELL_PSK_LENGTH")
+    require(not (kind or length) or (version == "6" and not manual),
+            "CONFIG_INVALID", "PSK selection is only available for automatic Snell v6 installation")
+    if manual:
+        return manual
+    if version != "6":
+        return secrets.token_urlsafe(32)
+    kind, length = kind or "ascii", length or "48"
+    require(kind in ("ascii", "popcount") and length in ("32", "48"),
+            "CONFIG_INVALID", "invalid Snell v6 PSK profile or length")
+    if preview:
+        # The redacted plan validates the document, never deploying this placeholder.
+        return "A" * int(length)
+    # The standalone installer embeds the helper. Source-based tests and tools
+    # can import splicore.py from any directory, without changing sys.path.
+    generate = globals().get("generate_snell_v6_psk")
+    if generate is None:
+        import runpy
+        generate = runpy.run_path(str(Path(__file__).with_name("snell_v6_psk.py")))["generate_snell_v6_psk"]
+    key = generate(kind, int(length))
+    require(key, "PSK_GENERATION_FAILED", "Snell v6 PSK search limit reached; retry installation")
+    return key
+
+
 def ss2022_key_size(method):
     require(isinstance(method, str) and method in SS2022_KEY_BYTES, "CONFIG_INVALID", "unsupported SS2022 method")
     return SS2022_KEY_BYTES[method]
@@ -1839,7 +1866,7 @@ class Runtime:
                 try:
                     with tarfile.open(temporary, "w:gz") as archive:
                         if unified:
-                            text = ("project=NoBrand-OneClick\nversion=" + os.environ.get("SCRIPT_VERSION", "4.3.0")
+                            text = ("project=NoBrand-OneClick\nversion=" + os.environ.get("SCRIPT_VERSION", "4.4.0")
                                     + "\nschema_version=3\nownership=nobrand-v3\ncontents=state,config\n")
                             info = tarfile.TarInfo("manifest.txt")
                             info.size, info.mode = len(text.encode()), 0o600
@@ -2118,7 +2145,7 @@ class Runtime:
                 snell_ver = env.get("SNELL_VERSION") or "5"
                 require(snell_ver in ("4", "5", "6"), "CONFIG_INVALID", "Snell version must be 4, 5 or 6")
                 require((env.get("SNELL_QUIC_PROXY") or "off") == "off", "CAPABILITY_UNSUPPORTED", "Snell QUIC Proxy Mode is not exposed")
-                document.update(settings={"version": int(snell_ver)}, psk=env.get("SNELL_PSK") or secrets.token_urlsafe(32))
+                document.update(settings={"version": int(snell_ver)}, psk=snell_install_psk(snell_ver, preview))
                 node["options"] = {"quic_proxy_enabled": False}
             elif protocol == "ss2022":
                 method = env.get("SS2022_METHOD") or SS2022_DEFAULT_METHOD

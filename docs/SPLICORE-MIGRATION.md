@@ -30,7 +30,9 @@ cover 不是已认证 VLESS 的目的地白名单；项目没有在这里添加�
 
 ## 原生版本升级
 
-从 v4.2.0 升级时，先用旧版做私有备份，再用 v4.3.0 安装器执行 `manager upgrade` 更新管理器。检查旧库状态并明确接受现有内容后，执行 `sudo nobrand runtime upgrade --acknowledge-current-state` 单独升级内核，不要同时改节点。v0.6.7 首次为旧库建立 Commit Witness 基线，只能证明基线以后的提交。保留原代 DB、Vault 主密钥、配置与二进制；对带 witness 的节点备份时必须保留匹配的 sidecar。发现 pending、损坏或不匹配时保留现场，不自行删除 witness 或覆盖 DB。详见 [上游升级说明](https://github.com/ike-sh/Splicore/blob/v0.6.7/docs/UPGRADE.md)。
+从 v4.3.0 升级到 v4.4.0 时，备份后用新版安装器执行 `sudo bash install-nobrand.sh manager upgrade` 即可。两版共用 Splicore v0.6.7，已有 Snell 节点保留原 PSK。
+
+从 v4.2.0 升级时，先用旧版做私有备份，再用 v4.4.0 安装器执行 `manager upgrade` 更新管理器。检查旧库状态并明确接受现有内容后，执行 `sudo nobrand runtime upgrade --acknowledge-current-state` 单独升级内核，不要同时改节点。v0.6.7 首次为旧库建立 Commit Witness 基线，只能证明基线以后的提交。保留原代 DB、Vault 主密钥、配置与二进制；对带 witness 的节点备份时必须保留匹配的 sidecar。发现 pending、损坏或不匹配时保留现场，不自行删除 witness 或覆盖 DB。详见 [上游升级说明](https://github.com/ike-sh/Splicore/blob/v0.6.7/docs/UPGRADE.md)。
 
 候选先校验证书、端口、bootstrap 与 inbound；REALITY 另在 client runtime 停止的私有进程中校验 guard/rules。完成后才停止主服务并切换指针。失败恢复同一 Splicore 架构的上一代 binary/config/database/master key。首次失败不启动任何旧 Core。
 

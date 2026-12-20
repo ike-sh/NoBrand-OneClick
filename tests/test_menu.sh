@@ -234,6 +234,10 @@ for version in 6 5 4; do
   assert_contains "$snell_output" "安装 Snell v$version" 'Snell install label'
   grep -qx "snell:install:$version:" "$action_log" || fail "missing Snell v$version install route"
 done
+assert_contains "$snell_output" '安装 Snell v6（默认启用 Lucky PSK，推荐）' 'Snell v6 selection recommendation'
+if grep -Eq 'Snell v[45].*Lucky PSK' "$fixture/snell.out"; then
+  fail 'Snell v4/v5 must not advertise Lucky PSK'
+fi
 assert_contains "$snell_output" 'QUIC 支持范围' 'Snell native capability label'
 assert_contains "$snell_output" 'QUIC Proxy Mode' 'Snell unsupported QUIC explanation'
 assert_not_contains "$snell_output" '启用 QUIC Proxy Mode' 'no unsupported QUIC enable action'
@@ -258,6 +262,7 @@ assert_eq "$(printf '%s\n' "$expected_port_trace" "$expected_port_trace")" "$(<"
 assert_eq 1 "$(grep -cF 'Auxiliary same-port UDP socket; no UDP firewall opening' "$fixture/snell-port-0.out")" 'v5 alone reports a local auxiliary UDP reservation'
 assert_contains "$(<"$fixture/snell-port-1.out")" ' 11) 修改真实监听端口' 'Snell item 11 Chinese label'
 assert_contains "$(<"$fixture/snell-port-0.out")" ' 11) Change real listen port' 'Snell item 11 English label'
+assert_contains "$(<"$fixture/snell-port-0.out")" 'Install Snell v6 (Lucky PSK enabled by default, recommended)' 'English Snell v6 selection recommendation'
 assert_contains "$(<"$fixture/snell-port-0.out")" '127.0.0.1:51001 /TCP · Display endpoint edge.example:51001 (Port follows listener)' 'Snell old listener and display policy'
 
 set_inputs invalid -1 999 '' 1 2 3 4 5 6 7 8 9 10 11 yes 0

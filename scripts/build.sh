@@ -136,6 +136,8 @@ trap cleanup EXIT HUP INT TERM
   printf '%s\n' "LAUNCHER = r'''"
   command cat "${ROOT}/runtime/splicore-launch.py"
   printf '%s\n' "'''"
+  command cat "${ROOT}/runtime/snell_v6_psk.py"
+  printf '\n'
   command cat "${ROOT}/runtime/splicore.py"
   printf '%s\n' 'NOBRAND_SPLICORE_PY' '}' ''
   printf '%s\n' 'nb_client_profiles_python() {' '  python3 -c "$(cat <<'"'"'NOBRAND_CLIENT_OUTPUT_PY'"'"''

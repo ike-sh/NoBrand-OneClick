@@ -361,6 +361,20 @@ parse_nobrand_snell_args() {
         [ -n "$SNELL_PSK" ] || die "--psk 需要值"
         shift 2
         ;;
+      --psk-profile)
+        case "${2:-}" in
+          ascii|popcount) SNELL_PSK_PROFILE="$2" ;;
+          *) die '--psk-profile 需要 ascii 或 popcount'; return 1 ;;
+        esac
+        shift 2
+        ;;
+      --psk-length)
+        case "${2:-}" in
+          32|48) SNELL_PSK_LENGTH="$2" ;;
+          *) die '--psk-length 需要 32 或 48'; return 1 ;;
+        esac
+        shift 2
+        ;;
       --quic)
         SNELL_QUIC_PROXY="${2:-}"
         [ -n "$SNELL_QUIC_PROXY" ] || die "--quic 需要 on 或 off"
@@ -386,6 +400,12 @@ parse_nobrand_snell_args() {
     4|5|6) ;;
     *) die "Snell 只支持 v4、v5、v6"; return 1 ;;
   esac
+  if [ -n "$SNELL_PSK_PROFILE$SNELL_PSK_LENGTH" ]; then
+    [ "$SNELL_ACTION:$SNELL_VERSION" = install:6 ] || {
+      die '--psk-profile 和 --psk-length 仅用于安装 Snell v6'; return 1
+    }
+    [ -z "$SNELL_PSK" ] || { die '自动筛选参数不能与 --psk 同时使用'; return 1; }
+  fi
   [ "$SNELL_QUIC_PROXY" != on ] || { die 'Splicore 不支持 Snell QUIC Proxy Mode'; return 1; }
   [ "$SNELL_ACTION" != export ] || [ -n "$SNELL_NAME" ] || { die '--name 需要节点名'; return 1; }
   ACTION="nobrand-snell"
