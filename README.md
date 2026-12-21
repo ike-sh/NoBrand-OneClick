@@ -4,7 +4,7 @@
 
 支持平台：Linux AMD64 (x86_64)
 
-当前版本 [v4.4.0](https://github.com/ike-sh/NoBrand-OneClick/tree/v4.4.0)。更新内容见 [CHANGELOG](CHANGELOG.md)。
+当前版本 [v4.4.1](https://github.com/ike-sh/NoBrand-OneClick/tree/v4.4.1)。可在 [GitHub Releases](https://github.com/ike-sh/NoBrand-OneClick/releases/tag/v4.4.1) 下载安装器和校验文件。更新内容见 [CHANGELOG](CHANGELOG.md)。
 
 新建 VLESS + Sudoku 默认启用原生 VLESS Encryption，支持完整客户端 JSON 和 JSON 订阅输出。
 
@@ -39,11 +39,11 @@ Mieru 流量伪装、低熵、配额、到期、tc 限速及独立 Mita 版本�
 
 ## 安装和管理
 
-下载并校验 v4.4.0 安装器，然后启动菜单。
+下载并校验 v4.4.1 安装器，然后启动菜单。
 
 ```bash
-curl -fLO https://raw.githubusercontent.com/ike-sh/NoBrand-OneClick/refs/tags/v4.4.0/install-nobrand.sh &&
-echo 'f6f1f64458b75bc6e03a6ba060afc836bc8c338a1fdfdf989436548346173dc6  install-nobrand.sh' | sha256sum -c - &&
+curl -fLO https://raw.githubusercontent.com/ike-sh/NoBrand-OneClick/refs/tags/v4.4.1/install-nobrand.sh &&
+echo 'f5b8da5c7f4b2dd2e29bf06e23a5b9e6e508b0ad6ed251e8d6cbcfd45d1bc41e  install-nobrand.sh' | sha256sum -c - &&
 sudo bash install-nobrand.sh
 ```
 
@@ -51,7 +51,7 @@ sudo bash install-nobrand.sh
 
 Alpine Linux 请先安装 `bash` 与 `curl`，然后以 root 身份执行 `bash install-nobrand.sh`。
 
-以下示例使用 v4.4.0 管理器。
+以下示例使用 v4.4.1 管理器。
 
 ```bash
 # 也可先安装管理命令
@@ -89,6 +89,10 @@ sudo nobrand uninstall
 
 客户端导出包含 UUID、Sudoku 密码等连接凭据，请私下保存。Sudoku 的 JSON 导出与订阅采用 Xray 26.10.21 格式，完整保留公开 Encryption 和 FinalMask 参数；无法完整表达的 URI 或其他格式会明确报错。服务端 decryption 通过 Splicore 私有凭据保存，不进入客户端输出。备份含私钥、客户端凭据与数据库主密钥，文件权限为 0600。
 
+### 选择节点
+
+管理多个节点时，输入列表编号即可选择，也可以输入完整节点名或 ID。输入有误或名称重复时可重新选择，输入 `0` 返回。只有一个节点时自动选中。Mieru 的 BOTH 节点只显示一次，修改展示端点时同时更新 TCP 和 UDP 入口。
+
 ### Mieru 真实监听端口
 
 添加节点时可选择 TCP（默认）、UDP 或 BOTH。真实监听端口可以手动指定，回车自动分配。已有节点可在 Mieru 菜单选择「修改真实监听端口」，也可运行 `sudo nobrand mieru set-port --name NAME --port PORT`。BOTH 一次更新 TCP 基础端口和 UDP 基础端口加一。独立设置的展示端点保持原值，标记为跟随监听的展示端口同步更新。节点名会用于 Mihomo 和 Mieru 客户端展示。
@@ -103,7 +107,16 @@ sudo nobrand uninstall
 
 安装器按 `default` 模式模拟两种大小的首包，每种均须通过 20 轮检查。预览时跳过筛选，正式安装最多尝试 200,000 个候选，达到上限会在部署前报错。
 
-根据 [Splicore v0.6.7 的 Snell 导出规则](https://github.com/ike-sh/Splicore/blob/v0.6.7/internal/splicore/exporter/snell.go)，v4 导出版本 4。v5 为 Surge 导出版本 5，为 sing-box 和 Mihomo 导出兼容的版本 4。v6 为 Surge 和 sing-box 导出版本 6，**不生成 Mihomo v6 配置**。
+Snell v6 安装完成后，脚本会显示 **Mihomo / Clash Meta**、Surge 和 sing-box 配置，三者均使用版本 6。请使用 [Mihomo v1.19.34](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.34) 或更新版本。将 [Snell YAML](https://wiki.metacubex.one/config/proxies/snell/) 中以 `- name:` 开头的整段复制到 `proxies:` 下。配置使用节点的展示地址、展示端口和原 PSK，模式为 `default`。
+
+已有节点无需重装。以下命令中的 `snell` 请替换为实际节点名。
+
+```bash
+sudo nobrand snell show --name snell
+sudo nobrand snell export --name snell --format mihomo
+```
+
+Snell v4 导出版本 4。v5 为 Surge 导出版本 5，为 sing-box 和 Mihomo 导出兼容的版本 4。
 
 Snell 支持普通 UDP 转发，不开放 QUIC Proxy Mode。v5 内核还占用同号 UDP 监听端口，管理器会预留该端口，但不会为 QUIC 打开防火墙或导出配置。
 
@@ -129,12 +142,12 @@ REALITY 目标是一个仅监听回环的原生 guard。guard 只将允许的 co
 
 旧 Xray/Mita 等多内核部署 → 新架构：**不支持自动原地迁移**。新版只读检测并拒绝，不转换或删除旧节点、凭据、服务或防火墙。使用匹配的旧安装器导出、备份并处理旧部署；第三方软件不被接管。
 
-从 v4.3.0 升级到 v4.4.0 时，先备份并下载校验新版安装器，再执行 `sudo bash install-nobrand.sh manager upgrade`。两版使用相同的 Splicore v0.6.7，无需升级内核或重新生成 PSK。
+从 v4.3.0 或 v4.4.0 升级到 v4.4.1 时，先备份并下载校验新版安装器，再执行 `sudo bash install-nobrand.sh manager upgrade`。这些版本均使用 Splicore v0.6.7，无需升级内核或重新生成 PSK。
 
 从 v4.2.0 原生部署升级时，还需处理旧数据库的 Commit Witness 基线。
 
 1. 先用旧管理器执行 `sudo nobrand backup create /root/nobrand-pre44.tar.gz`，私下保存备份。
-2. 下载并校验 v4.4.0 安装器，执行 `sudo bash install-nobrand.sh manager upgrade`，先更新管理器。
+2. 下载并校验 v4.4.1 安装器，执行 `sudo bash install-nobrand.sh manager upgrade`，先更新管理器。
 3. 若旧库尚无 Commit Witness，只在管理员核对并明确接受当前数据库内容后，执行 `sudo nobrand runtime upgrade --acknowledge-current-state`。它只在停服后的候选数据库副本上建立基线，保留原数据库、Vault 主密钥和回滚快照；首次基线不证明过去提交的完整性。遇到待提交、损坏或不匹配的 witness 时，保留现场，不要删除或覆盖它。
 
 升级保留上一代二进制、数据库、密钥和状态用于整代回滚。相同版本和配置通过校验后沿用当前部署。失败的新装恢复到未安装状态，失败的更新恢复上一代。降级到不支持现有节点的内核时，管理器会拒绝操作并保留快照。不要将旧二进制与新库或不同代的 witness 混用。

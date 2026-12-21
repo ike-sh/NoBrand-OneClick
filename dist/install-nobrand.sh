@@ -91,7 +91,7 @@ RELEASE = json.loads(r'''
     "snell": {
       "managed": true,
       "versions": [4, 5, 6],
-      "qualification": "v6 experimental; v6 export: Surge and sing-box, not Mihomo",
+      "qualification": "v6 experimental; NoBrand v6 export: Surge, sing-box and Mihomo 1.19.34+",
       "fresh_install": "v4/v5/v6; QUIC Proxy Mode not exposed"
     },
     "ss2022": {
@@ -1591,27 +1591,26 @@ def client_profiles(node):
         out["compatibility"] = {"vless_encryption": "enabled" if encryption != "none" else "none (preserved legacy mode)",
                                 "projection": "NoBrand FinalMask adapter; Xray 26.10.21 JSON"}
     elif protocol == "snell":
-        # The official exporter maps v5 to native v5 for Surge, v4 for
-        # sing-box/Mihomo. v6 has no Mihomo representation. All use TCP.
+        # Keep v5's compatibility mapping. Mihomo 1.19.34+ speaks native v6.
         version = settings["version"]
         require(type(version) is int and version in (4, 5, 6), "EXPORT_UNSUPPORTED", "unsupported Snell server version")
         wire = 4 if version == 5 else version
         out["server_version"], out["client_wire_version"] = version, wire
-        out["client_versions"] = {"surge": version, "sing_box": wire}
+        out["client_versions"] = {"surge": version, "sing_box": wire, "mihomo": wire}
         # The declaration name must not become a Surge directive. Fall back to
         # the validated internal ID only for names unsafe in this format.
         surge_name = name if name.isprintable() and not any(c in name for c in ",=[];#") else identifier(node["id"])
         out["surge"] = "{} = snell, {}, {}, psk = {}, version = {}".format(surge_name, host, port, document["psk"], version)
         out["sing_box"] = {"type": "snell", "tag": name, "server": host, "server_port": port, "version": wire, "psk": document["psk"]}
-        if version != 6:
-            out["client_versions"]["mihomo"] = wire
-            out["mihomo"] = ("- name: " + json.dumps(name) + "\n  type: snell\n  server: " + json.dumps(host)
-                              + "\n  port: " + str(port) + "\n  psk: " + json.dumps(document["psk"])
-                              + "\n  version: " + str(wire) + "\n  udp: true\n")
+        out["mihomo"] = ("- name: " + json.dumps(name, ensure_ascii=version != 6) + "\n  type: snell\n  server: " + json.dumps(host)
+                         + "\n  port: " + str(port) + "\n  psk: " + json.dumps(document["psk"])
+                         + "\n  version: " + str(wire) + "\n  udp: true\n")
         if version == 4:
             out["surge"] += ", reuse = false"
             out["sing_box"]["reuse"] = False
             out["mihomo"] += "  reuse: false\n"
+        elif version == 6:
+            out["mihomo"] += "  mode: default\n  reuse: false\n  tfo: false\n"
     elif protocol == "ss2022":
         key = ss2022_check(document)
         method, udp = settings["method"], settings["udp"]
@@ -2331,7 +2330,7 @@ class Runtime:
                 try:
                     with tarfile.open(temporary, "w:gz") as archive:
                         if unified:
-                            text = ("project=NoBrand-OneClick\nversion=" + os.environ.get("SCRIPT_VERSION", "4.4.0")
+                            text = ("project=NoBrand-OneClick\nversion=" + os.environ.get("SCRIPT_VERSION", "4.4.1")
                                     + "\nschema_version=3\nownership=nobrand-v3\ncontents=state,config\n")
                             info = tarfile.TarInfo("manifest.txt")
                             info.size, info.mode = len(text.encode()), 0o600
@@ -2532,6 +2531,11 @@ class Runtime:
                     and (not selector or node["id"] == selector or node.get("client", {}).get("name") == selector
                          or node.get("client", {}).get("pair") == selector
                          or (protocol == "mieru" and node["document"].get("users", [{}])[0].get("username") == selector))]
+        # A menu sends the canonical ID. Never apply its action to a different
+        # node whose display name or username happens to equal that ID.
+        if selector and len(matching) > 1 and any(n["id"] == selector for n in matching):
+            matching = [n for n in matching if n["id"] == selector
+                        or (protocol == "mieru" and n.get("client", {}).get("pair") == selector)]
         if protocol == "vless-sudoku" and operation == "install" and matching:
             operation = "reconfigure"
         if operation in ("show", "export", "user-show", "user-list"):
@@ -2549,8 +2553,6 @@ class Runtime:
                 else:
                     if fmt == "json":
                         return profile
-                    if fmt == "mihomo" and profile["server_version"] == 6:
-                        raise Failure("EXPORT_UNSUPPORTED", "Mihomo cannot represent Snell v6; use sing-box or Surge (no v4 fallback)")
                     fields = {"surge": "surge", "sing-box": "sing_box", "mihomo": "mihomo"}
                 require(fmt in fields and fields[fmt] in profile, "EXPORT_UNSUPPORTED", "unsupported client format for this node version")
                 return profile[fields[fmt]]
@@ -3603,9 +3605,7 @@ def render_client_profiles(result, listeners=None, chinese=True):
                     field("Surge 协议版本", "Surge wire version", profile.get("server_version"), True)
                     field("sing-box 协议版本", "sing-box wire version", outbound.get("version"), True)
                     if profile.get("mihomo"):
-                        field("Mihomo 协议版本", "Mihomo wire version", outbound.get("version"), True)
-                    elif profile.get("server_version") == 6:
-                        field("Mihomo 导出", "Mihomo export", label("不支持 Snell v6；不降级为 v4。", "Snell v6 unsupported; no v4 fallback."))
+                        field("Mihomo 协议版本", "Mihomo wire version", profile["client_versions"]["mihomo"], True)
                 else:
                     if protocol == "tuic":
                         field("用户", "User", entry.get("user"))
@@ -3664,7 +3664,7 @@ NOBRAND_CLIENT_OUTPUT_PY
 set -euo pipefail
 umask 077
 
-SCRIPT_VERSION="4.4.0"
+SCRIPT_VERSION="4.4.1"
 SPLICORE_VERSION="v0.6.7"
 SCRIPT_AUTHOR="ike"
 SCRIPT_NAME="NoBrand-OneClick"
@@ -8561,6 +8561,7 @@ NoBrand-OneClick ${SCRIPT_VERSION} — Multi-Ingress / Mieru / Snell v4 / v5 / v
       [--psk-profile ascii|popcount] [--psk-length 32|48]
   nobrand snell show|status|doctor|start|stop|restart|remove [--name NAME]
   nobrand snell export --name NAME [--format json|surge|sing-box|mihomo]
+      Snell v6 支持 Mihomo 1.19.34+，安装和查看时显示 YAML，可用 --format mihomo 单独导出。
   nobrand snell set-port --name NAME --port PORT
   nobrand snell set-endpoint --name NAME
       [--advertise-host HOST --advertise-port PORT | --advertise-auto]
@@ -10685,25 +10686,49 @@ nb_splicore_protocol() {
 }
 
 nb_splicore_menu_select() {
-  local protocol="$1" data choice="" count only_name selected_id
+  local protocol="$1" data nodes count choice="" selected selected_id selected_name selected_port
+  local state="${NOBRAND_STATE_DIR}/splicore/current/desired.json" before=""
   nobrand_menu_selection_clear
-  data="$(nb_splicore_call protocol --protocol "$protocol" --operation status)" || return 1
-  printf '%s\n' "$data" | jq -r '.nodes | unique_by(.pair // .id)[] | "  - \(.name) (\(.id))"'
-  count="$(printf '%s\n' "$data" | jq '.nodes | unique_by(.pair // .id) | length')"
-  [ "$count" -gt 0 ] || { warn "$(t '尚无 Splicore 节点' 'No Splicore nodes found')"; return 1; }
-  only_name="$(printf '%s\n' "$data" | jq -r '.nodes[0].name')"
-  read_tty choice "$(t '节点名: ' 'Node name: ')${only_name}" || return 1
-  if [ -z "$choice" ]; then
-    [ "$count" -eq 1 ] || return 1
-    choice="$only_name"
+  NOBRAND_SPLICORE_MENU_PORT=""
+  if [ -f "$state" ] && [ ! -L "$state" ]; then
+    before="$(sha256sum <"$state" | cut -d' ' -f1)" || return 1
   fi
-  selected_id="$(printf '%s\n' "$data" | jq -r --arg name "$choice" \
-    'first(.nodes[] | select(.id==$name)) // (.nodes | map(select(.name==$name)) | unique_by(.pair // .id)[]) | .id')"
-  [ -n "$selected_id" ] && [[ "$selected_id" != *$'\n'* ]] || return 1
-  NOBRAND_SPLICORE_MENU_PORT="$(printf '%s\n' "$data" | jq -r --arg id "$selected_id" '.nodes[] | select(.id==$id) | .listener.port')"
+  data="$(nb_splicore_call protocol --protocol "$protocol" --operation status)" || return 1
+  # Keep status order. A Mieru BOTH pair may list UDP before the base listener.
+  nodes="$(jq -ce '
+    reduce .nodes[] as $n ({}; .[$n.pair // $n.id] += [$n])
+    | map((map(select(.id == .pair))[0] // .[0]) + {ids: map(.id)})' <<<"$data")" || return 1
+  count="$(jq 'length' <<<"$nodes")" || return 1
+  [ "$count" -gt 0 ] || { warn "$(t '尚无 Splicore 节点' 'No Splicore nodes found')"; return 1; }
+  if [ "$count" -eq 1 ]; then
+    selected="$(jq -c '.[0]' <<<"$nodes")" || return 1
+  else
+    jq -r 'to_entries[] | "  \(.key + 1)) \(.value.name) (\(.value.id))"' <<<"$nodes" || return 1
+    t '  0) 返回' '  0) Back'
+    while true; do
+      read_tty choice "$(t '请选择节点编号，也可输入完整名称或 ID: ' 'Select a node number, full name or ID: ')" literal || return 1
+      [ "$choice" != 0 ] || return 1
+      selected="$(jq -c --arg input "$choice" '
+        first(to_entries[] | select((.key + 1 | tostring) == $input) | .value)
+        // first(.[] | select(.ids | index($input)))
+        // (map(select(.name == $input)) | if length == 1 then .[0] else null end)' <<<"$nodes")" || return 1
+      [ -n "$choice" ] && [ "$selected" != null ] && break
+      warn "$(t '未找到唯一匹配的节点，请重新输入编号、完整名称或 ID。' 'No unique match. Enter a node number, full name or ID again.')"
+    done
+  fi
+  selected_id="$(jq -er '.id' <<<"$selected")" || return 1
+  selected_name="$(jq -er '.name' <<<"$selected")" || return 1
+  selected_port="$(jq -er '.listener.port' <<<"$selected")" || return 1
+  if ! nobrand_menu_selection_record splicore "$selected_id" "$selected_name" "$state" \
+     || [ "$before" != "$NOBRAND_MENU_SELECTION_HASH" ]; then
+    nobrand_menu_selection_clear
+    warn "$(t '节点列表已变化，请重新选择。' 'The node list changed. Select the node again.')"
+    return 1
+  fi
+  NOBRAND_SPLICORE_MENU_PORT="$selected_port"
   export NOBRAND_SPLICORE_MENU_PORT
-  nobrand_menu_selection_record splicore "$selected_id" "$choice" "${NOBRAND_STATE_DIR}/splicore/current/desired.json" || return 1
-  case "$protocol" in snell) SNELL_NAME="$choice" ;; tuic) TUIC_NAME="$choice" ;; vless-reality) VLESS_REALITY_NAME="$choice" ;; esac
+  t "已选择节点 $selected_name ($selected_id)" "Selected node $selected_name ($selected_id)"
+  case "$protocol" in snell) SNELL_NAME="$selected_id" ;; tuic) TUIC_NAME="$selected_id" ;; vless-reality) VLESS_REALITY_NAME="$selected_id" ;; esac
 }
 
 nb_splicore_prompt_port() {
@@ -10988,8 +11013,9 @@ do_perf() {
 # Native architecture: ordinary protocols use src/19-splicore.sh.
 
 do_user_manage() {
-  local choice="" operation="" selector=""
+  local choice="" operation="" selector="" confirmation=""
   while true; do
+    nobrand_menu_selection_clear
     msg '【Mieru 节点】一个运行时管理多个节点 / Mieru nodes'
     msg '  1) 列出节点'
     msg '  2) 添加节点'
@@ -11015,7 +11041,17 @@ do_user_manage() {
       3|4|5|6|7)
         nb_splicore_menu_select mieru || continue
         selector="$NOBRAND_MENU_SELECTION_ID"
-        case "$choice" in 3) operation=remove ;; 4) operation=show ;; 5) operation=start ;; 6) operation=stop ;; 7) operation=set-endpoint; ADVERTISE_CLI=0 ;; esac
+        case "$choice" in
+          3)
+            read_tty confirmation "$(t "确认删除 ${NOBRAND_MENU_SELECTION_NAME}？输入 yes: " "Remove ${NOBRAND_MENU_SELECTION_NAME}? Enter yes: ")" || continue
+            [ "$confirmation" = yes ] || continue
+            operation=remove
+            ;;
+          4) operation=show ;;
+          5) operation=start ;;
+          6) operation=stop ;;
+          7) operation=set-endpoint; ADVERTISE_CLI=0 ;;
+        esac
         ;;
       *) continue ;;
     esac
@@ -17482,7 +17518,7 @@ snell_menu_loop() {
       9) SNELL_NAME=""; SNELL_ACTION=doctor; nobrand_menu_run nobrand_run_snell_action ;;
       10)
         snell_menu_select_instance || continue
-        read_tty confirm "$(t "确认删除 ${SNELL_NAME}？输入 yes: " "Remove ${SNELL_NAME}? Enter yes: ")" || confirm=""
+        read_tty confirm "$(t "确认删除 ${NOBRAND_MENU_SELECTION_NAME}？输入 yes: " "Remove ${NOBRAND_MENU_SELECTION_NAME}? Enter yes: ")" || confirm=""
         [ "$confirm" = yes ] || { warn "$(t '已取消' 'Cancelled')"; continue; }
         SNELL_ACTION=remove
         nobrand_menu_run nobrand_run_snell_action
@@ -17744,7 +17780,7 @@ tuic_menu_loop() {
       10) TUIC_ACTION=doctor; nobrand_menu_run nobrand_run_tuic_action ;;
       11)
         tuic_menu_select_instance || continue
-        read_tty confirm "确认卸载 ${TUIC_NAME}？输入 yes: " || confirm=""
+        read_tty confirm "确认卸载 ${NOBRAND_MENU_SELECTION_NAME}？输入 yes: " || confirm=""
         [ "$confirm" = yes ] || { warn '已取消'; continue; }
         TUIC_ACTION=uninstall; nobrand_menu_run nobrand_run_tuic_action
         ;;

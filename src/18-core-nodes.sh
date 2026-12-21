@@ -57,6 +57,7 @@ NoBrand-OneClick ${SCRIPT_VERSION} — Multi-Ingress / Mieru / Snell v4 / v5 / v
       [--psk-profile ascii|popcount] [--psk-length 32|48]
   nobrand snell show|status|doctor|start|stop|restart|remove [--name NAME]
   nobrand snell export --name NAME [--format json|surge|sing-box|mihomo]
+      Snell v6 支持 Mihomo 1.19.34+，安装和查看时显示 YAML，可用 --format mihomo 单独导出。
   nobrand snell set-port --name NAME --port PORT
   nobrand snell set-endpoint --name NAME
       [--advertise-host HOST --advertise-port PORT | --advertise-auto]

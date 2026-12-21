@@ -1,8 +1,9 @@
 # Native architecture: ordinary protocols use src/19-splicore.sh.
 
 do_user_manage() {
-  local choice="" operation="" selector=""
+  local choice="" operation="" selector="" confirmation=""
   while true; do
+    nobrand_menu_selection_clear
     msg '【Mieru 节点】一个运行时管理多个节点 / Mieru nodes'
     msg '  1) 列出节点'
     msg '  2) 添加节点'
@@ -28,7 +29,17 @@ do_user_manage() {
       3|4|5|6|7)
         nb_splicore_menu_select mieru || continue
         selector="$NOBRAND_MENU_SELECTION_ID"
-        case "$choice" in 3) operation=remove ;; 4) operation=show ;; 5) operation=start ;; 6) operation=stop ;; 7) operation=set-endpoint; ADVERTISE_CLI=0 ;; esac
+        case "$choice" in
+          3)
+            read_tty confirmation "$(t "确认删除 ${NOBRAND_MENU_SELECTION_NAME}？输入 yes: " "Remove ${NOBRAND_MENU_SELECTION_NAME}? Enter yes: ")" || continue
+            [ "$confirmation" = yes ] || continue
+            operation=remove
+            ;;
+          4) operation=show ;;
+          5) operation=start ;;
+          6) operation=stop ;;
+          7) operation=set-endpoint; ADVERTISE_CLI=0 ;;
+        esac
         ;;
       *) continue ;;
     esac

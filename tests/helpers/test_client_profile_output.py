@@ -300,6 +300,28 @@ read_tty() { case "$1" in choice) printf -v "$1" 2;; *) printf -v "$1" ''; esac;
                     self.assertEqual(proc.returncode, 0, proc.stderr)
                     self.assertEqual(proc.stdout.rstrip(), profile['surge'])
 
+    def test_snell_v6_install_and_show_include_copyable_mihomo(self):
+        node = copy.deepcopy(FIXTURE['nodes'][0])
+        node['client']['name'] = '东京 🌙 "edge" #1'
+        node['document']['settings']['version'] = 6
+        node['document']['display_endpoint'] = {'host': '2001:db8::6', 'port': 8443}
+        profile = base.sc.client_profiles(node)
+        for installer in ('install-nobrand.sh', 'dist/install-nobrand.sh'):
+            for action in ('install', 'show'):
+                with self.subTest(installer=installer, action=action):
+                    proc = self.shell(installer, profile, 'nb_splicore_protocol snell ' + action + ' synthetic')
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    self.assertIn('Mihomo 协议版本: 6', proc.stdout)
+                    self.assertNotIn('不支持 Snell v6', proc.stdout)
+                    self.assertIn(profile['surge'], proc.stdout)
+                    self.assertIn('sing-box 协议版本: 6', proc.stdout)
+                    block = section(proc.stdout, 'Mihomo / Clash Meta')
+                    self.assertEqual(block.strip(), profile['mihomo'].strip())
+                    proxy, = yaml.safe_load('proxies:\n' + block)['proxies']
+                    self.assertEqual(proxy, {'name': node['client']['name'], 'server': '2001:db8::6', 'port': 8443,
+                                             'type': 'snell', 'psk': 'synthetic-psk', 'version': 6, 'udp': True,
+                                             'mode': 'default', 'reuse': False, 'tfo': False})
+
     def test_mieru_menu_aliases_and_explicit_show_consistent(self):
         for alias in ('nobrand', 'nb'):
             entry = self.root / alias

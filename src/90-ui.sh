@@ -417,7 +417,7 @@ snell_menu_loop() {
       9) SNELL_NAME=""; SNELL_ACTION=doctor; nobrand_menu_run nobrand_run_snell_action ;;
       10)
         snell_menu_select_instance || continue
-        read_tty confirm "$(t "确认删除 ${SNELL_NAME}？输入 yes: " "Remove ${SNELL_NAME}? Enter yes: ")" || confirm=""
+        read_tty confirm "$(t "确认删除 ${NOBRAND_MENU_SELECTION_NAME}？输入 yes: " "Remove ${NOBRAND_MENU_SELECTION_NAME}? Enter yes: ")" || confirm=""
         [ "$confirm" = yes ] || { warn "$(t '已取消' 'Cancelled')"; continue; }
         SNELL_ACTION=remove
         nobrand_menu_run nobrand_run_snell_action
@@ -679,7 +679,7 @@ tuic_menu_loop() {
       10) TUIC_ACTION=doctor; nobrand_menu_run nobrand_run_tuic_action ;;
       11)
         tuic_menu_select_instance || continue
-        read_tty confirm "确认卸载 ${TUIC_NAME}？输入 yes: " || confirm=""
+        read_tty confirm "确认卸载 ${NOBRAND_MENU_SELECTION_NAME}？输入 yes: " || confirm=""
         [ "$confirm" = yes ] || { warn '已取消'; continue; }
         TUIC_ACTION=uninstall; nobrand_menu_run nobrand_run_tuic_action
         ;;

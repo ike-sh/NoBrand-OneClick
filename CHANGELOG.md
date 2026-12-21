@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.4.1 - 2026-12-21
+
+- 修复 [#5](https://github.com/ike-sh/NoBrand-OneClick/issues/5)。管理多个节点时可按编号、完整名称或 ID 选择，输入有误可重试。单节点自动选中，Mieru 的 TCP 和 UDP 双监听合并为一项，删除前需确认。
+- Snell v6 安装完成后和查看节点时显示 Mihomo YAML。可用 `nobrand snell export --name NAME --format mihomo` 单独导出。支持 Mihomo 1.19.34 及以上版本，沿用节点的展示端点和 PSK。
+
 ## 4.4.0 - 2026-12-20
 
 - 新建 Snell v6 节点时，菜单和命令行默认启用并推荐 Lucky PSK。筛选算法来自 **Akira**，默认使用 ASCII 策略生成 48 位字母数字密钥。

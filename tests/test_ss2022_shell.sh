@@ -45,9 +45,9 @@ secret_fixture="$(openssl rand -base64 32)"
 printf '%s\n' 8 \
   1 fresh-one '' '' '' '' 2 custom.example 444 \
   1 fresh-two 2 2 "$secret_fixture" 45123 2 manual.example 445 \
-  2 3 alpha 45020 4 alpha 2 revised.example 446 4 alpha 1 5 alpha '' \
-  6 alpha 1 6 alpha 2 6 alpha 3 6 alpha 4 \
-  7 alpha 1 7 alpha 2 7 alpha 3 7 alpha 4 8 alpha no 8 alpha yes 9 0 0 >"$queue"
+  2 3 45020 4 2 revised.example 446 4 1 5 '' \
+  6 1 6 2 6 3 6 4 \
+  7 1 7 2 7 3 7 4 8 no 8 yes 9 0 0 >"$queue"
 nobrand_menu_loop >"$fixture/out" 2>&1
 [ ! -s "$queue" ] || fail 'menu returned before consuming all choices'
 assert_not_contains "$(<"$fixture/out")" "$secret_fixture" 'SS2022 interactive log redaction'

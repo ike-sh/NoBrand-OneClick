@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 
+import yaml
 import test_splicore_runtime as base
 
 sc = base.sc
@@ -107,7 +108,7 @@ class ContractTests(unittest.TestCase):
         rt = sc.Runtime()
         for version, expected in ((4, {'surge': 4, 'sing_box': 4, 'mihomo': 4}),
                                   (5, {'surge': 5, 'sing_box': 4, 'mihomo': 4}),
-                                  (6, {'surge': 6, 'sing_box': 6})):
+                                  (6, {'surge': 6, 'sing_box': 6, 'mihomo': 6})):
             g = base.desired()
             node = g['nodes'][0]
             node['document']['settings']['version'] = version
@@ -116,9 +117,13 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(profile['client_versions'], expected)
             self.assertIn('version = ' + str(version), profile['surge'])
             self.assertEqual(profile['sing_box']['version'], expected['sing_box'])
-            self.assertEqual('mihomo' in profile, version != 6)
-            if version != 6:
-                self.assertIn('version: 4', profile['mihomo'])
+            proxy, = yaml.safe_load(profile['mihomo'])
+            self.assertEqual(proxy['version'], expected['mihomo'])
+            self.assertIs(proxy['udp'], True)
+            self.assertEqual('mode' in proxy, version == 6)
+            if version == 6:
+                self.assertEqual(proxy['mode'], 'default')
+                self.assertNotIn('obfs-opts', proxy)
             self.assertEqual(rt.port_pairs(g), {'TCP|31231', 'UDP|31231'} if version == 5 else {'TCP|31231'})
             self.assertEqual(rt.firewall_pairs(g), {'TCP|31231'})
             self.assertEqual(rt.service_firewall_pairs(g), {'TCP|31231'})
@@ -311,7 +316,7 @@ class ManagementTests(unittest.TestCase):
         self.assertNotIn('client', node)
         self.assertEqual(len(sc.render(g)), 1)
 
-    def test_preserve_snell_versions_and_reject_v6_mihomo(self):
+    def test_preserve_snell_versions_and_export_v6_mihomo(self):
         nodes = []
         for v in (4, 5, 6):
             with patch.dict(os.environ, {'SNELL_VERSION': str(v), 'SNELL_PSK': 'synthetic-key-' + str(v), 'PORT': str(free_port())}):
@@ -320,9 +325,13 @@ class ManagementTests(unittest.TestCase):
         self.assertEqual(self.runtime.desired()['nodes'], nodes)
         self.runtime.protocol('snell', 'upgrade')
         self.assertEqual(self.runtime.desired()['nodes'], nodes)
+        shown, = self.runtime.protocol('snell', 'show', '6')['client_profiles']
         with patch.dict(os.environ, {'NOBRAND_SPLICORE_EXPORT_FORMAT': 'mihomo'}):
-            with self.assertRaises(sc.Failure):
-                self.runtime.protocol('snell', 'export', '6')
+            exported = self.runtime.protocol('snell', 'export', '6')
+        self.assertEqual(exported, shown['mihomo'])
+        proxy, = yaml.safe_load(exported)
+        self.assertEqual((proxy['name'], proxy['version'], proxy['psk']), ('6', 6, 'synthetic-key-6'))
+        self.assertEqual(self.runtime.desired()['nodes'], nodes)
         with patch.dict(os.environ, {'SNELL_QUIC_PROXY': 'on'}):
             for v in (4, 5, 6):
                 with self.assertRaises(sc.Failure):

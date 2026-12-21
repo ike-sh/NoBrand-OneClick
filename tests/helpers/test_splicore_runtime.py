@@ -514,6 +514,24 @@ class RuntimeTests(unittest.TestCase):
         for current, previous in zip(self.runtime.desired()["nodes"], graph["nodes"]):
             self.assertEqual(current["document"]["users"], previous["document"]["users"])
 
+    def test_mieru_menu_id_updates_only_the_selected_pair(self):
+        def member(ident, pair, name, port):
+            return {"id": ident, "protocol": "mieru", "client": {"pair": pair, "name": name},
+                    "document": {"listener": {"port": port}, "display_endpoint": {"host": "old.example", "port": port},
+                                 "users": [{"username": name}]}}
+
+        nodes = [member("other", "other", "target", 31000),
+                 member("target-udp", "target", "双端口", 38901),
+                 member("target", "target", "双端口", 38900)]
+        with patch.object(self.runtime, "target", return_value=self.root), \
+                patch.object(sc, "load", return_value=dict(sc.empty(), nodes=nodes)), \
+                patch.object(self.runtime, "deploy", return_value={}), \
+                patch.dict(os.environ, {"ADVERTISE_HOST": "new.example", "ADVERTISE_PORT": "443"}):
+            self.runtime.protocol("mieru", "set-endpoint", "target")
+        self.assertEqual([n["document"]["display_endpoint"] for n in nodes],
+                         [{"host": "old.example", "port": 31000}, {"host": "new.example", "port": 444},
+                          {"host": "new.example", "port": 443}])
+
     def test_mieru_follow_actual_and_legacy_independent_port(self):
         for policy, expected in ((None, 32001), ("follow-actual", 32002)):
             client = {"name": "fixture"}

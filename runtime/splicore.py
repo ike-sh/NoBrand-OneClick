@@ -1126,27 +1126,26 @@ def client_profiles(node):
         out["compatibility"] = {"vless_encryption": "enabled" if encryption != "none" else "none (preserved legacy mode)",
                                 "projection": "NoBrand FinalMask adapter; Xray 26.10.21 JSON"}
     elif protocol == "snell":
-        # The official exporter maps v5 to native v5 for Surge, v4 for
-        # sing-box/Mihomo. v6 has no Mihomo representation. All use TCP.
+        # Keep v5's compatibility mapping. Mihomo 1.19.34+ speaks native v6.
         version = settings["version"]
         require(type(version) is int and version in (4, 5, 6), "EXPORT_UNSUPPORTED", "unsupported Snell server version")
         wire = 4 if version == 5 else version
         out["server_version"], out["client_wire_version"] = version, wire
-        out["client_versions"] = {"surge": version, "sing_box": wire}
+        out["client_versions"] = {"surge": version, "sing_box": wire, "mihomo": wire}
         # The declaration name must not become a Surge directive. Fall back to
         # the validated internal ID only for names unsafe in this format.
         surge_name = name if name.isprintable() and not any(c in name for c in ",=[];#") else identifier(node["id"])
         out["surge"] = "{} = snell, {}, {}, psk = {}, version = {}".format(surge_name, host, port, document["psk"], version)
         out["sing_box"] = {"type": "snell", "tag": name, "server": host, "server_port": port, "version": wire, "psk": document["psk"]}
-        if version != 6:
-            out["client_versions"]["mihomo"] = wire
-            out["mihomo"] = ("- name: " + json.dumps(name) + "\n  type: snell\n  server: " + json.dumps(host)
-                              + "\n  port: " + str(port) + "\n  psk: " + json.dumps(document["psk"])
-                              + "\n  version: " + str(wire) + "\n  udp: true\n")
+        out["mihomo"] = ("- name: " + json.dumps(name, ensure_ascii=version != 6) + "\n  type: snell\n  server: " + json.dumps(host)
+                         + "\n  port: " + str(port) + "\n  psk: " + json.dumps(document["psk"])
+                         + "\n  version: " + str(wire) + "\n  udp: true\n")
         if version == 4:
             out["surge"] += ", reuse = false"
             out["sing_box"]["reuse"] = False
             out["mihomo"] += "  reuse: false\n"
+        elif version == 6:
+            out["mihomo"] += "  mode: default\n  reuse: false\n  tfo: false\n"
     elif protocol == "ss2022":
         key = ss2022_check(document)
         method, udp = settings["method"], settings["udp"]
@@ -1866,7 +1865,7 @@ class Runtime:
                 try:
                     with tarfile.open(temporary, "w:gz") as archive:
                         if unified:
-                            text = ("project=NoBrand-OneClick\nversion=" + os.environ.get("SCRIPT_VERSION", "4.4.0")
+                            text = ("project=NoBrand-OneClick\nversion=" + os.environ.get("SCRIPT_VERSION", "4.4.1")
                                     + "\nschema_version=3\nownership=nobrand-v3\ncontents=state,config\n")
                             info = tarfile.TarInfo("manifest.txt")
                             info.size, info.mode = len(text.encode()), 0o600
@@ -2067,6 +2066,11 @@ class Runtime:
                     and (not selector or node["id"] == selector or node.get("client", {}).get("name") == selector
                          or node.get("client", {}).get("pair") == selector
                          or (protocol == "mieru" and node["document"].get("users", [{}])[0].get("username") == selector))]
+        # A menu sends the canonical ID. Never apply its action to a different
+        # node whose display name or username happens to equal that ID.
+        if selector and len(matching) > 1 and any(n["id"] == selector for n in matching):
+            matching = [n for n in matching if n["id"] == selector
+                        or (protocol == "mieru" and n.get("client", {}).get("pair") == selector)]
         if protocol == "vless-sudoku" and operation == "install" and matching:
             operation = "reconfigure"
         if operation in ("show", "export", "user-show", "user-list"):
@@ -2084,8 +2088,6 @@ class Runtime:
                 else:
                     if fmt == "json":
                         return profile
-                    if fmt == "mihomo" and profile["server_version"] == 6:
-                        raise Failure("EXPORT_UNSUPPORTED", "Mihomo cannot represent Snell v6; use sing-box or Surge (no v4 fallback)")
                     fields = {"surge": "surge", "sing-box": "sing_box", "mihomo": "mihomo"}
                 require(fmt in fields and fields[fmt] in profile, "EXPORT_UNSUPPORTED", "unsupported client format for this node version")
                 return profile[fields[fmt]]

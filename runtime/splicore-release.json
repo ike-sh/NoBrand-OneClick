@@ -81,7 +81,7 @@
     "snell": {
       "managed": true,
       "versions": [4, 5, 6],
-      "qualification": "v6 experimental; v6 export: Surge and sing-box, not Mihomo",
+      "qualification": "v6 experimental; NoBrand v6 export: Surge, sing-box and Mihomo 1.19.34+",
       "fresh_install": "v4/v5/v6; QUIC Proxy Mode not exposed"
     },
     "ss2022": {

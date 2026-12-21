@@ -30,7 +30,8 @@ jq -n '{architecture:"splicore-native",owner:"nobrand-splicore-v1",schema:1,conf
  nodes:[{id:"fixture",protocol:"snell",client:{name:"测试-节点甲"},document:{listener:{host:"127.0.0.1",port:31001}}}]}' \
  >"$NOBRAND_STATE_DIR/splicore/generations/fixture/desired.json"
 ln -s generations/fixture "$NOBRAND_STATE_DIR/splicore/current"
-nb_splicore_call() { printf '%s\n' '{"nodes":[{"id":"fixture","name":"测试-节点甲","listener":{"port":31001}}]}'; }
+# Use two logical nodes so the idle selector waits for a choice outside the lock.
+nb_splicore_call() { printf '%s\n' '{"nodes":[{"id":"fixture","name":"测试-节点甲","listener":{"port":31001}},{"id":"second","name":"测试-节点乙","listener":{"port":31002}}]}'; }
 
 # Only replace installation/environment setup. main(), the menus, and flock
 # are the real implementations in this two-process fixture.

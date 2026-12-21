@@ -487,25 +487,49 @@ nb_splicore_protocol() {
 }
 
 nb_splicore_menu_select() {
-  local protocol="$1" data choice="" count only_name selected_id
+  local protocol="$1" data nodes count choice="" selected selected_id selected_name selected_port
+  local state="${NOBRAND_STATE_DIR}/splicore/current/desired.json" before=""
   nobrand_menu_selection_clear
-  data="$(nb_splicore_call protocol --protocol "$protocol" --operation status)" || return 1
-  printf '%s\n' "$data" | jq -r '.nodes | unique_by(.pair // .id)[] | "  - \(.name) (\(.id))"'
-  count="$(printf '%s\n' "$data" | jq '.nodes | unique_by(.pair // .id) | length')"
-  [ "$count" -gt 0 ] || { warn "$(t '尚无 Splicore 节点' 'No Splicore nodes found')"; return 1; }
-  only_name="$(printf '%s\n' "$data" | jq -r '.nodes[0].name')"
-  read_tty choice "$(t '节点名: ' 'Node name: ')${only_name}" || return 1
-  if [ -z "$choice" ]; then
-    [ "$count" -eq 1 ] || return 1
-    choice="$only_name"
+  NOBRAND_SPLICORE_MENU_PORT=""
+  if [ -f "$state" ] && [ ! -L "$state" ]; then
+    before="$(sha256sum <"$state" | cut -d' ' -f1)" || return 1
   fi
-  selected_id="$(printf '%s\n' "$data" | jq -r --arg name "$choice" \
-    'first(.nodes[] | select(.id==$name)) // (.nodes | map(select(.name==$name)) | unique_by(.pair // .id)[]) | .id')"
-  [ -n "$selected_id" ] && [[ "$selected_id" != *$'\n'* ]] || return 1
-  NOBRAND_SPLICORE_MENU_PORT="$(printf '%s\n' "$data" | jq -r --arg id "$selected_id" '.nodes[] | select(.id==$id) | .listener.port')"
+  data="$(nb_splicore_call protocol --protocol "$protocol" --operation status)" || return 1
+  # Keep status order. A Mieru BOTH pair may list UDP before the base listener.
+  nodes="$(jq -ce '
+    reduce .nodes[] as $n ({}; .[$n.pair // $n.id] += [$n])
+    | map((map(select(.id == .pair))[0] // .[0]) + {ids: map(.id)})' <<<"$data")" || return 1
+  count="$(jq 'length' <<<"$nodes")" || return 1
+  [ "$count" -gt 0 ] || { warn "$(t '尚无 Splicore 节点' 'No Splicore nodes found')"; return 1; }
+  if [ "$count" -eq 1 ]; then
+    selected="$(jq -c '.[0]' <<<"$nodes")" || return 1
+  else
+    jq -r 'to_entries[] | "  \(.key + 1)) \(.value.name) (\(.value.id))"' <<<"$nodes" || return 1
+    t '  0) 返回' '  0) Back'
+    while true; do
+      read_tty choice "$(t '请选择节点编号，也可输入完整名称或 ID: ' 'Select a node number, full name or ID: ')" literal || return 1
+      [ "$choice" != 0 ] || return 1
+      selected="$(jq -c --arg input "$choice" '
+        first(to_entries[] | select((.key + 1 | tostring) == $input) | .value)
+        // first(.[] | select(.ids | index($input)))
+        // (map(select(.name == $input)) | if length == 1 then .[0] else null end)' <<<"$nodes")" || return 1
+      [ -n "$choice" ] && [ "$selected" != null ] && break
+      warn "$(t '未找到唯一匹配的节点，请重新输入编号、完整名称或 ID。' 'No unique match. Enter a node number, full name or ID again.')"
+    done
+  fi
+  selected_id="$(jq -er '.id' <<<"$selected")" || return 1
+  selected_name="$(jq -er '.name' <<<"$selected")" || return 1
+  selected_port="$(jq -er '.listener.port' <<<"$selected")" || return 1
+  if ! nobrand_menu_selection_record splicore "$selected_id" "$selected_name" "$state" \
+     || [ "$before" != "$NOBRAND_MENU_SELECTION_HASH" ]; then
+    nobrand_menu_selection_clear
+    warn "$(t '节点列表已变化，请重新选择。' 'The node list changed. Select the node again.')"
+    return 1
+  fi
+  NOBRAND_SPLICORE_MENU_PORT="$selected_port"
   export NOBRAND_SPLICORE_MENU_PORT
-  nobrand_menu_selection_record splicore "$selected_id" "$choice" "${NOBRAND_STATE_DIR}/splicore/current/desired.json" || return 1
-  case "$protocol" in snell) SNELL_NAME="$choice" ;; tuic) TUIC_NAME="$choice" ;; vless-reality) VLESS_REALITY_NAME="$choice" ;; esac
+  t "已选择节点 $selected_name ($selected_id)" "Selected node $selected_name ($selected_id)"
+  case "$protocol" in snell) SNELL_NAME="$selected_id" ;; tuic) TUIC_NAME="$selected_id" ;; vless-reality) VLESS_REALITY_NAME="$selected_id" ;; esac
 }
 
 nb_splicore_prompt_port() {

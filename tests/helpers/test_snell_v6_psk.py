@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import yaml
 import test_splicore_runtime as base
 
 sc = base.sc
@@ -145,6 +146,9 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(doc["settings"], {"version": 6})
             self.assertTrue(len(key) == 48 and psk._SnellV6Profile(key.encode()).prefilter("ascii"))
             self.assertEqual(result["client_profiles"][0]["sing_box"]["psk"], key)
+            proxy, = yaml.safe_load(result["client_profiles"][0]["mihomo"])
+            self.assertEqual((proxy["server"], proxy["port"], proxy["version"]), ("entry.example", 32138, 6))
+            self.assertEqual(proxy["psk"], key)
             with patch.object(sc, "snell_install_psk", side_effect=AssertionError("unexpected regeneration")):
                 with self.assertRaises(sc.Failure):
                     runtime.protocol("snell", "install", "new")

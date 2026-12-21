@@ -160,9 +160,7 @@ def render_client_profiles(result, listeners=None, chinese=True):
                     field("Surge 协议版本", "Surge wire version", profile.get("server_version"), True)
                     field("sing-box 协议版本", "sing-box wire version", outbound.get("version"), True)
                     if profile.get("mihomo"):
-                        field("Mihomo 协议版本", "Mihomo wire version", outbound.get("version"), True)
-                    elif profile.get("server_version") == 6:
-                        field("Mihomo 导出", "Mihomo export", label("不支持 Snell v6；不降级为 v4。", "Snell v6 unsupported; no v4 fallback."))
+                        field("Mihomo 协议版本", "Mihomo wire version", profile["client_versions"]["mihomo"], True)
                 else:
                     if protocol == "tuic":
                         field("用户", "User", entry.get("user"))
