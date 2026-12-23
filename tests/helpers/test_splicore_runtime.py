@@ -412,9 +412,13 @@ class RuntimeTests(unittest.TestCase):
             self.runtime.verify_snapshot_compatibility(graph, legacy)
         graph['nodes'][0].update(enabled=False)
         graph['nodes'][0]['document']['settings']['version'] = 6
+        previous = sc.snapshot_release('v0.6.7')
+        self.assertTrue(previous['commit_witness'])
+        self.runtime.verify_snapshot_compatibility(graph, previous)
         with self.assertRaisesRegex(sc.Failure, 'Snell version'):
             self.runtime.verify_snapshot_compatibility(graph, legacy)
         graph['nodes'][0]['protocol'] = 'ss2022'
+        self.runtime.verify_snapshot_compatibility(graph, previous)
         with self.assertRaisesRegex(sc.Failure, 'SS2022'):
             self.runtime.verify_snapshot_compatibility(graph, legacy)
         graph['nodes'][0]['protocol'] = 'socks5'
@@ -448,6 +452,22 @@ class RuntimeTests(unittest.TestCase):
         cli.assert_not_called()
         self.assertEqual(pending.read_bytes(), b'keep')
         self.assertFalse(dest.exists())
+
+    def test_v067_snell_v6_upgrade_and_rollback_keep_psk(self):
+        previous = sc.snapshot_release("v0.6.7")
+        with patch.object(sc, "RELEASE", previous), patch.dict(
+                self.identity, version=previous["version"], commit=previous["commit"]):
+            graph = desired()
+            graph["nodes"][0]["document"]["settings"]["version"] = 6
+            self.deploy(graph)
+            old = self.runtime.current.resolve()
+        self.assertEqual(self.deploy(self.runtime.desired())["result"], "committed")
+        current = self.runtime.desired()
+        self.assertEqual(current["splicore_version"], sc.RELEASE["version"])
+        self.assertEqual(current["nodes"], graph["nodes"])
+        self.runtime.rollback()
+        self.assertEqual(self.runtime.current.resolve(), old)
+        self.assertEqual(self.runtime.desired(), graph)
 
     def test_reviewed_pin_upgrade_and_old_generation_rollback(self):
         self.deploy()

@@ -29,7 +29,8 @@ NoBrand-OneClick ${SCRIPT_VERSION} — Multi-Ingress / Mieru / Snell v4 / v5 / v
   nobrand runtime status|doctor|plan|recover|rollback
   nobrand runtime apply|render --file DESIRED.json
   nobrand runtime backup|restore --file BACKUP.tar.gz
-  nobrand runtime upgrade --acknowledge-current-state
+  nobrand runtime upgrade [--acknowledge-current-state]
+      仅旧库首次建立提交见证时，核对数据库后再加确认参数。
   nobrand runtime start|stop|restart|uninstall|purge
   nobrand ingress list|doctor     查看入口配置或执行只读 Ingress Doctor
   nobrand ingress show PROFILE    查看入口配置
@@ -54,6 +55,7 @@ NoBrand-OneClick ${SCRIPT_VERSION} — Multi-Ingress / Mieru / Snell v4 / v5 / v
   nobrand snell install --name NAME [--version 4|5|6] [--port PORT] [--quic off] [--psk PSK]
       [--advertise-host HOST --advertise-port PORT | --advertise-auto] [-y]
       仅新装 v6 时默认启用 Lucky PSK（推荐，ASCII 策略，48 位）。算法来自 Akira。
+      default 模式的 ASCII 策略按 21、538、1200 字节三档各模拟 20 轮。
       [--psk-profile ascii|popcount] [--psk-length 32|48]
   nobrand snell show|status|doctor|start|stop|restart|remove [--name NAME]
   nobrand snell export --name NAME [--format json|surge|sing-box|mihomo]

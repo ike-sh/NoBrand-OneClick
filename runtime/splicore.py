@@ -707,7 +707,7 @@ def ss2022_udp_request(env, default=None):
 
 
 def ss2022_check(doc):
-    # v0.6.7's managed Shadowsocks codec takes users[].key (not password
+    # v0.6.9's managed Shadowsocks codec takes users[].key (not password
     # or server_key). No SIP023 identity chains or separate server secrets.
     require(isinstance(doc, dict) and doc.keys() <= {"schema", "name", "listener", "display_endpoint", "settings", "users"},
             "CONFIG_INVALID", "unsupported SS2022 creation fields")
@@ -1865,7 +1865,7 @@ class Runtime:
                 try:
                     with tarfile.open(temporary, "w:gz") as archive:
                         if unified:
-                            text = ("project=NoBrand-OneClick\nversion=" + os.environ.get("SCRIPT_VERSION", "4.4.1")
+                            text = ("project=NoBrand-OneClick\nversion=" + os.environ.get("SCRIPT_VERSION", "4.5.0")
                                     + "\nschema_version=3\nownership=nobrand-v3\ncontents=state,config\n")
                             info = tarfile.TarInfo("manifest.txt")
                             info.size, info.mode = len(text.encode()), 0o600
@@ -2700,7 +2700,7 @@ class Runtime:
                 self.verify_generation_state(old)
             if upgrading and restore_db is None and self.adapter != 'fixture':
                 require(key_material is None and desired['nodes'] == before['nodes'], 'STATE_VERSION_UNSUPPORTED',
-                        'upgrade the existing graph first with runtime upgrade --acknowledge-current-state; no changes made')
+                        'upgrade the existing graph first with runtime upgrade; no changes made')
             source_db = restore_db or (old / 'runtime/state.db' if upgrading else None)
             keep_database = source_db is not None and self.adapter != 'fixture'
             legacy = keep_database and not snapshot_release(input_version if restore_db else old_version).get('commit_witness')

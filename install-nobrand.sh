@@ -10,11 +10,11 @@ import json
 RELEASE = json.loads(r'''
 {
   "repository": "ike-sh/Splicore",
-  "version": "v0.6.7",
-  "commit": "a5ecdc5785fbcf978534046517d1692613d91706",
+  "version": "v0.6.9",
+  "commit": "2d0e1402e50221979753c20f617d87e483e6a2b5",
   "checksum_asset": "SHA256SUMS",
-  "checksum_sha256": "672b3fa3682f4cc346f4fc44f397608a28f78d9d36fbdbc2c1d6b092a12448ad",
-  "qualification": "Official Splicore v0.6.7",
+  "checksum_sha256": "d1a4c7c0306b2dc09ce53d8f1fb8427be9b6d471e9247a0576c9f5e7a6aa6311",
+  "qualification": "Official Splicore v0.6.9",
   "commit_witness": true,
   "rollback_releases": {
     "v0.4.0": {
@@ -48,6 +48,37 @@ RELEASE = json.loads(r'''
           "name": "splicore-v0.5.0-linux-arm64.tar.gz",
           "sha256": "c71c27dfa87c6bb55242b4be955a32fc4a9795c600f7bee73fcba3e43a4082f8",
           "binary_sha256": "21a38d8cb80270f67f34be32ff07816fcdecd2e4756817e4c98e4f99b8cfcedc"
+        }
+      },
+      "purpose": "Verify existing pre-upgrade snapshots only; never used for new downloads"
+    },
+    "v0.6.7": {
+      "version": "v0.6.7",
+      "commit": "a5ecdc5785fbcf978534046517d1692613d91706",
+      "commit_witness": true,
+      "vless_encryption": true,
+      "capabilities": {
+        "snell": {
+          "managed": true,
+          "versions": [
+            4,
+            5,
+            6
+          ]
+        },
+        "socks5": {
+          "managed": true
+        },
+        "ss2022": {
+          "managed": true
+        }
+      },
+      "assets": {
+        "amd64": {
+          "name": "splicore-v0.6.7-linux-amd64.tar.gz",
+          "sha256": "1d93e898f5c92fa5327acdf64711f7d53e4046ce78878e884e145c316a0d46e7",
+          "binary_sha256": "b650e29c13752c83d3a72d346dc73ae0844fcf16953f3811d5abb05f174403b8",
+          "qualification": "Official release"
         }
       },
       "purpose": "Verify existing pre-upgrade snapshots only; never used for new downloads"
@@ -151,14 +182,14 @@ RELEASE = json.loads(r'''
   },
   "assets": {
     "amd64": {
-      "name": "splicore-v0.6.7-linux-amd64.tar.gz",
-      "sha256": "1d93e898f5c92fa5327acdf64711f7d53e4046ce78878e884e145c316a0d46e7",
-      "binary_sha256": "b650e29c13752c83d3a72d346dc73ae0844fcf16953f3811d5abb05f174403b8",
+      "name": "splicore-v0.6.9-linux-amd64.tar.gz",
+      "sha256": "5a964c01a8208f9812449fd3b5be6e45a29e29de1cc69f8d2d2766787635aef2",
+      "binary_sha256": "7ed209943a39193f9691945ac08cb9eb161c1168a06b25abe778cfa2803294af",
       "qualification": "Official release"
     }
   },
   "manifest_asset": "RELEASE_MANIFEST.json",
-  "manifest_sha256": "4aafe021a1d5bb510742e43731a0ac690afd7452a8acd4ad76ac8930ce96957c"
+  "manifest_sha256": "f09ed9d317efbbfad38195e556f9970bd0d3f981eb6156e67b0ebc234d760277"
 }
 ''')
 LAUNCHER = r'''
@@ -249,7 +280,7 @@ def _snell_pick(ns, label, low, high, domain=0, seq=0):
 
 
 class _SnellV6Profile:
-    """Derive only fields used by the two installation probes (21 and 538 bytes)."""
+    """Derive only fields used by the 21, 538 and 1200 byte installation probes."""
 
     def __init__(self, key):
         words = hashlib.blake2b(_SNELL_SEED + key, digest_size=32).digest()
@@ -286,10 +317,16 @@ class _SnellV6Profile:
                 return False
         self.pad_min = _snell_pick(ns, 7, 24, 160)
         self.pad_max = min(self.pad_min + _snell_pick(ns, 8, 160, 960), _SNELL_MAX_PAD)
-        return self.pad_max >= 350
+        if self.pad_max < 350:
+            return False
+        self.mix = self._namespace(16, 0xC9F4260B7D1E835A)
+        self._prepare_salt()
+        # The reference compares all-zero and all-one salts. A slot is
+        # overwritten by one XOR-masked salt byte, so exclude it directly.
+        return kind != "ascii" or (all(slot >= 6 for slot, _ in self.salt_slots)
+                                   and all(32 <= b <= 126 for b in self.salt_block[:6]))
 
     def prepare(self):
-        self.mix = self._namespace(16, 0xC9F4260B7D1E835A)
         self.write = self._namespace(28, 0x917B3C48E6A205D4)
         chunk = self._namespace(21, 0x62D0B5E19C4A783F)
         initial = _snell_pick(chunk, 22, 512, 1460)
@@ -297,8 +334,8 @@ class _SnellV6Profile:
         if _snell_prf(chunk, 21) % 3 == 2:
             jitter = min(_snell_pick(chunk, 25, 16, 192), 182)
             self.first_cap = min(self.first_cap, initial + _snell_pick(chunk, 39, -jitter, jitter, initial))
-        # Bucket policy always exceeds the first cap. Even the smallest
-        # second chunk holds the remainder of the larger probe.
+        # Bucket policy exceeds the first cap. The second chunk holds at
+        # least 512 + 1024 - 182 bytes, enough for every probe remainder.
         self.prefix_min = _snell_pick(self.prefix, 14, 8, 80)
         self.prefix_max = min(self.prefix_min + _snell_pick(self.prefix, 15, 16, 160), 128)
         self.mix_mode = _snell_prf(self.mix, 16) % 3
@@ -306,7 +343,6 @@ class _SnellV6Profile:
         self.mix_stride = _snell_pick(self.mix, 18, 2, 13)
         self.mix_base = _snell_pick(self.mix, 19, 0, 15)
         self.mix_block = _snell_pick(self.mix, 20, 8, 64)
-        self._prepare_salt()
 
     def _prepare_salt(self):
         ns = self._namespace(3, 0x3E8A91B52740F6CD)
@@ -422,10 +458,13 @@ class _SnellV6Profile:
         return packet[:1440]
 
 
-def _snell_strict(packet, kind):
+def _snell_strict(packet, kind, payload_size):
     if kind == "popcount":
         ones = sum(packet.translate(_SNELL_ONES))
         return ones * 100 <= 295 * len(packet) or ones * 100 >= 505 * len(packet)
+    if len(packet) < 6 or not all(32 <= b <= 126 for b in packet[:6]):
+        return False
+    min_percent, min_run = (58, 22) if payload_size == 1200 else (65, 24)
     printable = run = longest = 0
     for value in packet:
         if 32 <= value <= 126:
@@ -434,7 +473,7 @@ def _snell_strict(packet, kind):
             longest = max(longest, run)
         else:
             run = 0
-    return printable * 100 >= 65 * len(packet) and longest >= 24
+    return printable * 100 >= min_percent * len(packet) and longest >= min_run
 
 
 def _snell_candidate(length):
@@ -449,17 +488,19 @@ def _snell_candidate(length):
     return bytes(key)
 
 
-def generate_snell_v6_psk(kind="ascii", length=48, max_attempts=200000):
+def generate_snell_v6_psk(kind="ascii", length=48, max_attempts=500000):
     if kind not in ("ascii", "popcount") or length not in (32, 48):
         raise ValueError("invalid Snell v6 PSK options")
+    sizes = (21, 538, 1200) if kind == "ascii" else (21, 538)
     for _ in range(max_attempts):
         key = _snell_candidate(length)
         profile = _SnellV6Profile(key)
         if not profile.prefilter(kind):
             continue
         profile.prepare()
-        probes = [profile.records(size) for size in (21, 538)]
-        if all(_snell_strict(profile.simulate(records), kind) for _ in range(20) for records in probes):
+        probes = [(size, profile.records(size)) for size in sizes]
+        if all(_snell_strict(profile.simulate(records), kind, size)
+               for _ in range(20) for size, records in probes):
             return key.decode("ascii")
     return None
 
@@ -1172,7 +1213,7 @@ def ss2022_udp_request(env, default=None):
 
 
 def ss2022_check(doc):
-    # v0.6.7's managed Shadowsocks codec takes users[].key (not password
+    # v0.6.9's managed Shadowsocks codec takes users[].key (not password
     # or server_key). No SIP023 identity chains or separate server secrets.
     require(isinstance(doc, dict) and doc.keys() <= {"schema", "name", "listener", "display_endpoint", "settings", "users"},
             "CONFIG_INVALID", "unsupported SS2022 creation fields")
@@ -2330,7 +2371,7 @@ class Runtime:
                 try:
                     with tarfile.open(temporary, "w:gz") as archive:
                         if unified:
-                            text = ("project=NoBrand-OneClick\nversion=" + os.environ.get("SCRIPT_VERSION", "4.4.1")
+                            text = ("project=NoBrand-OneClick\nversion=" + os.environ.get("SCRIPT_VERSION", "4.5.0")
                                     + "\nschema_version=3\nownership=nobrand-v3\ncontents=state,config\n")
                             info = tarfile.TarInfo("manifest.txt")
                             info.size, info.mode = len(text.encode()), 0o600
@@ -3165,7 +3206,7 @@ class Runtime:
                 self.verify_generation_state(old)
             if upgrading and restore_db is None and self.adapter != 'fixture':
                 require(key_material is None and desired['nodes'] == before['nodes'], 'STATE_VERSION_UNSUPPORTED',
-                        'upgrade the existing graph first with runtime upgrade --acknowledge-current-state; no changes made')
+                        'upgrade the existing graph first with runtime upgrade; no changes made')
             source_db = restore_db or (old / 'runtime/state.db' if upgrading else None)
             keep_database = source_db is not None and self.adapter != 'fixture'
             legacy = keep_database and not snapshot_release(input_version if restore_db else old_version).get('commit_witness')
@@ -3664,8 +3705,8 @@ NOBRAND_CLIENT_OUTPUT_PY
 set -euo pipefail
 umask 077
 
-SCRIPT_VERSION="4.4.1"
-SPLICORE_VERSION="v0.6.7"
+SCRIPT_VERSION="4.5.0"
+SPLICORE_VERSION="v0.6.9"
 SCRIPT_AUTHOR="ike"
 SCRIPT_NAME="NoBrand-OneClick"
 SCRIPT_REPO="ike-sh/NoBrand-OneClick"
@@ -8533,7 +8574,8 @@ NoBrand-OneClick ${SCRIPT_VERSION} — Multi-Ingress / Mieru / Snell v4 / v5 / v
   nobrand runtime status|doctor|plan|recover|rollback
   nobrand runtime apply|render --file DESIRED.json
   nobrand runtime backup|restore --file BACKUP.tar.gz
-  nobrand runtime upgrade --acknowledge-current-state
+  nobrand runtime upgrade [--acknowledge-current-state]
+      仅旧库首次建立提交见证时，核对数据库后再加确认参数。
   nobrand runtime start|stop|restart|uninstall|purge
   nobrand ingress list|doctor     查看入口配置或执行只读 Ingress Doctor
   nobrand ingress show PROFILE    查看入口配置
@@ -8558,6 +8600,7 @@ NoBrand-OneClick ${SCRIPT_VERSION} — Multi-Ingress / Mieru / Snell v4 / v5 / v
   nobrand snell install --name NAME [--version 4|5|6] [--port PORT] [--quic off] [--psk PSK]
       [--advertise-host HOST --advertise-port PORT | --advertise-auto] [-y]
       仅新装 v6 时默认启用 Lucky PSK（推荐，ASCII 策略，48 位）。算法来自 Akira。
+      default 模式的 ASCII 策略按 21、538、1200 字节三档各模拟 20 轮。
       [--psk-profile ascii|popcount] [--psk-length 32|48]
   nobrand snell show|status|doctor|start|stop|restart|remove [--name NAME]
   nobrand snell export --name NAME [--format json|surge|sing-box|mihomo]

@@ -1,10 +1,10 @@
 {
   "repository": "ike-sh/Splicore",
-  "version": "v0.6.7",
-  "commit": "a5ecdc5785fbcf978534046517d1692613d91706",
+  "version": "v0.6.9",
+  "commit": "2d0e1402e50221979753c20f617d87e483e6a2b5",
   "checksum_asset": "SHA256SUMS",
-  "checksum_sha256": "672b3fa3682f4cc346f4fc44f397608a28f78d9d36fbdbc2c1d6b092a12448ad",
-  "qualification": "Official Splicore v0.6.7",
+  "checksum_sha256": "d1a4c7c0306b2dc09ce53d8f1fb8427be9b6d471e9247a0576c9f5e7a6aa6311",
+  "qualification": "Official Splicore v0.6.9",
   "commit_witness": true,
   "rollback_releases": {
     "v0.4.0": {
@@ -38,6 +38,37 @@
           "name": "splicore-v0.5.0-linux-arm64.tar.gz",
           "sha256": "c71c27dfa87c6bb55242b4be955a32fc4a9795c600f7bee73fcba3e43a4082f8",
           "binary_sha256": "21a38d8cb80270f67f34be32ff07816fcdecd2e4756817e4c98e4f99b8cfcedc"
+        }
+      },
+      "purpose": "Verify existing pre-upgrade snapshots only; never used for new downloads"
+    },
+    "v0.6.7": {
+      "version": "v0.6.7",
+      "commit": "a5ecdc5785fbcf978534046517d1692613d91706",
+      "commit_witness": true,
+      "vless_encryption": true,
+      "capabilities": {
+        "snell": {
+          "managed": true,
+          "versions": [
+            4,
+            5,
+            6
+          ]
+        },
+        "socks5": {
+          "managed": true
+        },
+        "ss2022": {
+          "managed": true
+        }
+      },
+      "assets": {
+        "amd64": {
+          "name": "splicore-v0.6.7-linux-amd64.tar.gz",
+          "sha256": "1d93e898f5c92fa5327acdf64711f7d53e4046ce78878e884e145c316a0d46e7",
+          "binary_sha256": "b650e29c13752c83d3a72d346dc73ae0844fcf16953f3811d5abb05f174403b8",
+          "qualification": "Official release"
         }
       },
       "purpose": "Verify existing pre-upgrade snapshots only; never used for new downloads"
@@ -141,12 +172,12 @@
   },
   "assets": {
     "amd64": {
-      "name": "splicore-v0.6.7-linux-amd64.tar.gz",
-      "sha256": "1d93e898f5c92fa5327acdf64711f7d53e4046ce78878e884e145c316a0d46e7",
-      "binary_sha256": "b650e29c13752c83d3a72d346dc73ae0844fcf16953f3811d5abb05f174403b8",
+      "name": "splicore-v0.6.9-linux-amd64.tar.gz",
+      "sha256": "5a964c01a8208f9812449fd3b5be6e45a29e29de1cc69f8d2d2766787635aef2",
+      "binary_sha256": "7ed209943a39193f9691945ac08cb9eb161c1168a06b25abe778cfa2803294af",
       "qualification": "Official release"
     }
   },
   "manifest_asset": "RELEASE_MANIFEST.json",
-  "manifest_sha256": "4aafe021a1d5bb510742e43731a0ac690afd7452a8acd4ad76ac8930ce96957c"
+  "manifest_sha256": "f09ed9d317efbbfad38195e556f9970bd0d3f981eb6156e67b0ebc234d760277"
 }

@@ -3,13 +3,13 @@ set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/testlib.sh"
 
 source_installer
-assert_eq 4.4.1 "$SCRIPT_VERSION" 'authoritative release target'
-assert_eq 'NoBrand-OneClick 4.4.1' \
+assert_eq 4.5.0 "$SCRIPT_VERSION" 'authoritative release target'
+assert_eq 'NoBrand-OneClick 4.5.0' \
   "$(bash "$TEST_ROOT/install-nobrand.sh" --version | head -n1)" 'installer version'
-assert_eq 'NoBrand-OneClick 4.4.1' \
+assert_eq 'NoBrand-OneClick 4.5.0' \
   "$(bash "$TEST_ROOT/dist/install-nobrand.sh" --version | head -n1)" 'dist version'
 assert_contains "$(bash "$TEST_ROOT/install-nobrand.sh" --help)" \
-  'NoBrand-OneClick 4.4.1' 'help banner version'
+  'NoBrand-OneClick 4.5.0' 'help banner version'
 readme="$(<"$TEST_ROOT/README.md")"
 assert_contains "$readme" \
   "当前版本 [v${SCRIPT_VERSION}](https://github.com/${SCRIPT_REPO}/tree/v${SCRIPT_VERSION})" 'README version and tag URL'
@@ -28,4 +28,4 @@ if grep -R -n -E 'v?3\.2\.[5]' "$TEST_ROOT/src" "$TEST_ROOT/scripts" \
   "$TEST_ROOT/install-nobrand.sh" "$TEST_ROOT/dist/install-nobrand.sh"; then
   fail 'unpublished candidate appears in current product sources'
 fi
-pass '4.4.1 source, installers, help, README tag and checksum, and dated CHANGELOG match'
+pass '4.5.0 source, installers, help, README tag and checksum, and dated CHANGELOG match'

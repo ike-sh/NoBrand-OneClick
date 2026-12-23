@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.5.0 - 2026-12-23
+
+- 更新 **Akira** 的 Lucky PSK 筛选算法。新装 Snell v6 时，`default` 模式的 ASCII 策略先检查固定的 6 字节可打印前缀，再对 21、538、1200 字节三档载荷各模拟 20 轮。候选上限提高到 500,000。`popcount` 保留两档检查。
+- 省略版本时仍安装 Snell v5。v4、v5、手动指定的 PSK 和已有节点均不参与筛选。
+- 将 Linux amd64 内核更新至 [Splicore v0.6.9](https://github.com/ike-sh/Splicore/releases/tag/v0.6.9)，同步更新发行包、校验清单和二进制校验值。保留 v0.6.7 旧快照的校验与回滚支持。
+- 从 v4.3.0 或 v4.4.x 升级时，先备份并更新管理器，再执行 `sudo nobrand runtime upgrade`。详见 [升级说明](README.md#更新与回滚)。
+
 ## 4.4.1 - 2026-12-21
 
 - 修复 [#5](https://github.com/ike-sh/NoBrand-OneClick/issues/5)。管理多个节点时可按编号、完整名称或 ID 选择，输入有误可重试。单节点自动选中，Mieru 的 TCP 和 UDP 双监听合并为一项，删除前需确认。

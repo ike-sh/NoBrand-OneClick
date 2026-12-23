@@ -48,7 +48,7 @@ def _snell_pick(ns, label, low, high, domain=0, seq=0):
 
 
 class _SnellV6Profile:
-    """Derive only fields used by the two installation probes (21 and 538 bytes)."""
+    """Derive only fields used by the 21, 538 and 1200 byte installation probes."""
 
     def __init__(self, key):
         words = hashlib.blake2b(_SNELL_SEED + key, digest_size=32).digest()
@@ -85,10 +85,16 @@ class _SnellV6Profile:
                 return False
         self.pad_min = _snell_pick(ns, 7, 24, 160)
         self.pad_max = min(self.pad_min + _snell_pick(ns, 8, 160, 960), _SNELL_MAX_PAD)
-        return self.pad_max >= 350
+        if self.pad_max < 350:
+            return False
+        self.mix = self._namespace(16, 0xC9F4260B7D1E835A)
+        self._prepare_salt()
+        # The reference compares all-zero and all-one salts. A slot is
+        # overwritten by one XOR-masked salt byte, so exclude it directly.
+        return kind != "ascii" or (all(slot >= 6 for slot, _ in self.salt_slots)
+                                   and all(32 <= b <= 126 for b in self.salt_block[:6]))
 
     def prepare(self):
-        self.mix = self._namespace(16, 0xC9F4260B7D1E835A)
         self.write = self._namespace(28, 0x917B3C48E6A205D4)
         chunk = self._namespace(21, 0x62D0B5E19C4A783F)
         initial = _snell_pick(chunk, 22, 512, 1460)
@@ -96,8 +102,8 @@ class _SnellV6Profile:
         if _snell_prf(chunk, 21) % 3 == 2:
             jitter = min(_snell_pick(chunk, 25, 16, 192), 182)
             self.first_cap = min(self.first_cap, initial + _snell_pick(chunk, 39, -jitter, jitter, initial))
-        # Bucket policy always exceeds the first cap. Even the smallest
-        # second chunk holds the remainder of the larger probe.
+        # Bucket policy exceeds the first cap. The second chunk holds at
+        # least 512 + 1024 - 182 bytes, enough for every probe remainder.
         self.prefix_min = _snell_pick(self.prefix, 14, 8, 80)
         self.prefix_max = min(self.prefix_min + _snell_pick(self.prefix, 15, 16, 160), 128)
         self.mix_mode = _snell_prf(self.mix, 16) % 3
@@ -105,7 +111,6 @@ class _SnellV6Profile:
         self.mix_stride = _snell_pick(self.mix, 18, 2, 13)
         self.mix_base = _snell_pick(self.mix, 19, 0, 15)
         self.mix_block = _snell_pick(self.mix, 20, 8, 64)
-        self._prepare_salt()
 
     def _prepare_salt(self):
         ns = self._namespace(3, 0x3E8A91B52740F6CD)
@@ -221,10 +226,13 @@ class _SnellV6Profile:
         return packet[:1440]
 
 
-def _snell_strict(packet, kind):
+def _snell_strict(packet, kind, payload_size):
     if kind == "popcount":
         ones = sum(packet.translate(_SNELL_ONES))
         return ones * 100 <= 295 * len(packet) or ones * 100 >= 505 * len(packet)
+    if len(packet) < 6 or not all(32 <= b <= 126 for b in packet[:6]):
+        return False
+    min_percent, min_run = (58, 22) if payload_size == 1200 else (65, 24)
     printable = run = longest = 0
     for value in packet:
         if 32 <= value <= 126:
@@ -233,7 +241,7 @@ def _snell_strict(packet, kind):
             longest = max(longest, run)
         else:
             run = 0
-    return printable * 100 >= 65 * len(packet) and longest >= 24
+    return printable * 100 >= min_percent * len(packet) and longest >= min_run
 
 
 def _snell_candidate(length):
@@ -248,16 +256,18 @@ def _snell_candidate(length):
     return bytes(key)
 
 
-def generate_snell_v6_psk(kind="ascii", length=48, max_attempts=200000):
+def generate_snell_v6_psk(kind="ascii", length=48, max_attempts=500000):
     if kind not in ("ascii", "popcount") or length not in (32, 48):
         raise ValueError("invalid Snell v6 PSK options")
+    sizes = (21, 538, 1200) if kind == "ascii" else (21, 538)
     for _ in range(max_attempts):
         key = _snell_candidate(length)
         profile = _SnellV6Profile(key)
         if not profile.prefilter(kind):
             continue
         profile.prepare()
-        probes = [profile.records(size) for size in (21, 538)]
-        if all(_snell_strict(profile.simulate(records), kind) for _ in range(20) for records in probes):
+        probes = [(size, profile.records(size)) for size in sizes]
+        if all(_snell_strict(profile.simulate(records), kind, size)
+               for _ in range(20) for size, records in probes):
             return key.decode("ascii")
     return None

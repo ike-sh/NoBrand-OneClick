@@ -20,7 +20,7 @@ spec.loader.exec_module(psk)
 
 class SelectorTests(unittest.TestCase):
     def test_reference_packets(self):
-        # SHA256 of SnellV6Engine.simulateFirstFlight for both probes, with
+        # SHA256 of SnellV6Engine.simulateFirstFlight for each probe, with
         # getRandomValues returning (73 * byte_index + 19) % 256 per flight.
         # Covers all three mix modes, chunk policies, and split records.
         vectors = [
@@ -30,18 +30,29 @@ class SelectorTests(unittest.TestCase):
              "3a3be566281e936e427519da153902a9db41636515a111ce5ab2dff804400ab4"),
             ("popcount", 1254, "779ae9c8d66b9acfef37b644833ec6521204f9e1cff90b43cfb482cc1ca25bf1",
              "9be5dc7814f0e31f3116e4ab4da4a1bf4e5a37ab6fe8e4634eb3eef6436b1400"),
-            ("ascii", 2409, "907b671f3079246c7b166fb60ce1cbd4729c705fcb91b4b3eb5aa69d8995df74",
-             "d921e0e128464abb4ee6778c8bf961a15b9b002a9339602e9a9975d6e8317226"),
-            ("ascii", 4072, "9b475898880d3560a8cc531b0e1acbf6e55468a107b54b5b5b7e30ed7a173fb6",
-             "de266078f6500ee484a11df55544150730d757b46836a200f8184cf7988940e7"),
-            ("ascii", 6711, "0af836198959631020e1ca1ad28b12770914be8195429753d3e88ef149b5ac46",
-             "e411a20b5574de0a8c07ac3e602491b4c44a1c98c0b93c9d7e5595789f2c98cc"),
+            ("ascii", 6652, "98be9850207f5aa798649305e266ffdc7a88de7245453ba04476ff5a2ed46d5c",
+             "bdd287cfc011ee0098f769dffe601356bf880502fc1917ff171f6ae1f089bddc",
+             "488f9c1c4de1b42bf6932261b69e542ff9367866f18542a14392f3b85441d52b"),
+            ("ascii", 32266, "55ecb50119afb289022e919ad76f0ec2f19c2e38418609754fa8e786eed3cf1e",
+             "aa41a15d83ab9e97dccfbceddccaf356b8d19ceb2722af74752e201d16c32bbb",
+             "aa41a15d83ab9e97dccfbceddccaf356b8d19ceb2722af74752e201d16c32bbb"),
+            ("ascii", 56965, "9b4fdb4b31f356ba53d094818ee6acba056c8d2da810f1555b37051d9d0d087a",
+             "b221113dddfa755421bbeb5e1bdad957aff3e7174faa94f0eee74c2f7f3241bc",
+             "b221113dddfa755421bbeb5e1bdad957aff3e7174faa94f0eee74c2f7f3241bc"),
+            ("ascii", 71664, "da1509c167d0fb68c492069fadb1a85fcdf381d9986d915c1f1ce2f92625c085",
+             "3ff09b07efab6e60f2ec2889e4180c96ae3f3672b155cd067d3ba1abf5e36691",
+             "1785e887a16feb79a6db34c4505a550d3d6aeee0ba37c8958b7820bdde963b0c"),
+            ("ascii", 22473, "b6eefdae585bd57608787f83f0673814be20940ac3dfc39feb8d8e173b53eca9",
+             "7b5edb77767d29c119fb685808c2237c849d2a9f47c7408a95702417cedfbd81",
+             "3f7278e5273359e2c6ad3fdc913674e6480bee008759f931845d7871a7d544f7"),
         ]
-        for kind, index, small, large in vectors:
+        for kind, index, *digests in vectors:
             profile = psk._SnellV6Profile(("SnellTestFixture%016d" % index).encode())
             self.assertTrue(profile.prefilter(kind))
             profile.prepare()
-            for size, digest in ((21, small), (538, large)):
+            sizes = (21, 538, 1200) if kind == "ascii" else (21, 538)
+            self.assertEqual(len(digests), len(sizes))
+            for size, digest in zip(sizes, digests):
                 with self.subTest(index=index, size=size):
                     stream = itertools.count()
                     def synthetic(n):
@@ -49,7 +60,27 @@ class SelectorTests(unittest.TestCase):
                     with patch.object(psk.secrets, "token_bytes", side_effect=synthetic):
                         packet = profile.simulate(profile.records(size))
                     self.assertEqual(hashlib.sha256(packet).hexdigest(), digest)
-                    self.assertTrue(psk._snell_strict(packet, kind))
+                    # Fixture 22473 passes both short probes but fails the long run on 1200.
+                    self.assertEqual(psk._snell_strict(packet, kind, size), (index, size) != (22473, 1200))
+
+    def test_salt_independent_leading_ascii(self):
+        # Old positives, non-printable fixed byte, salt at offsets 5 and 6.
+        for index, accepted in ((2409, False), (4072, False), (6711, False), (5467, False),
+                                (21528, False), (11032, True)):
+            with self.subTest(index=index):
+                profile = psk._SnellV6Profile(("SnellTestFixture%016d" % index).encode())
+                self.assertEqual(profile.prefilter("ascii"), accepted)
+
+    def test_ascii_boundaries_and_leading_bytes(self):
+        for size, percentage, run in ((21, 65, 24), (538, 65, 24), (1200, 58, 22)):
+            def packet(count, longest):
+                return (b"~" * longest + (b"\0" + b" " * 15) * 2 + b"\0"
+                        + b" " * (count - longest - 30)).ljust(100, b"\0")
+            accepted = packet(percentage, run)
+            self.assertTrue(psk._snell_strict(accepted, "ascii", size))
+            self.assertFalse(psk._snell_strict(packet(percentage - 1, run), "ascii", size))
+            self.assertFalse(psk._snell_strict(packet(percentage, run - 1), "ascii", size))
+            self.assertFalse(psk._snell_strict(b" " * 5 + b"\x7f" + b" " * 94, "ascii", size))
 
     def test_rejection_sampling_and_rng_failure(self):
         with patch.object(psk.secrets, "token_bytes", return_value=bytes(range(248, 256)) + bytes(range(62))):
@@ -59,17 +90,24 @@ class SelectorTests(unittest.TestCase):
                 psk.generate_snell_v6_psk()
 
     def test_all_rounds_required_and_budget_enforced(self):
-        key = b"SnellTestFixture0000000000002409"
+        key = b"SnellTestFixture0000000000032266"
         with patch.object(psk, "_snell_candidate", return_value=key) as generate:
-            with patch.object(psk, "_snell_strict", side_effect=[True] * 39 + [False]):
+            with patch.object(psk, "_snell_strict", side_effect=[True] * 59 + [False]):
                 self.assertIsNone(psk.generate_snell_v6_psk("ascii", 32, 1))
             with patch.object(psk, "_snell_strict", return_value=True) as check:
                 self.assertEqual(psk.generate_snell_v6_psk("ascii", 32, 1), key.decode())
-                self.assertEqual(check.call_count, 40)
+                self.assertEqual([call.args[2] for call in check.call_args_list], [21, 538, 1200] * 20)
             with patch.object(psk, "_snell_strict", return_value=False) as check:
                 self.assertIsNone(psk.generate_snell_v6_psk("ascii", 32, 3))
                 self.assertEqual(check.call_count, 3)
             self.assertEqual(generate.call_count, 5)
+
+    def test_popcount_keeps_two_probes(self):
+        key = b"SnellTestFixture0000000000000078"
+        with patch.object(psk, "_snell_candidate", return_value=key), \
+                patch.object(psk, "_snell_strict", return_value=True) as check:
+            self.assertEqual(psk.generate_snell_v6_psk("popcount", 32, 1), key.decode())
+            self.assertEqual([call.args[2] for call in check.call_args_list], [21, 538] * 20)
 
     def test_standalone_installer_has_no_source_dependency(self):
         script = (base.ROOT / "dist/install-nobrand.sh").read_text()

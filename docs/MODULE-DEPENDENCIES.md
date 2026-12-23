@@ -8,7 +8,7 @@
 19-splicore: read-only legacy refusal
               ↓
 runtime/splicore.py
-  ├─ splicore-release.json: official v0.6.7 exact pin
+  ├─ splicore-release.json: official v0.6.9 exact pin
   ├─ artifact validation and atomic install
   ├─ native desired → private validation generation
   ├─ one active daemon / splicore-launch.py
