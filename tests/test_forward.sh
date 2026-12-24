@@ -203,6 +203,9 @@ forward_generate_realm_config "$NOBRAND_FORWARD_STATE_FILE" "$realm_candidate"
 realm_config="$(cat "$realm_candidate")"
 assert_contains "$realm_config" '[[endpoints]]' 'Realm multi-endpoint syntax'
 assert_contains "$realm_config" 'listen = "0.0.0.0:16850"' 'Realm listener generation'
+forward_generate_realm_config "$NOBRAND_FORWARD_STATE_FILE" "$fixture/realm-check.toml" probe
+assert_contains "$(cat "$fixture/realm-check.toml")" 'listen = "127.0.0.1:16850"' 'Realm probe stays on loopback'
+assert_not_contains "$(cat "$fixture/realm-check.toml")" 'listen = "0.0.0.0:' 'no temporary public Realm listener'
 assert_contains "$realm_config" 'remote = "relay.example.test:8443"' 'Realm domain remains a domain'
 assert_contains "$realm_config" 'no_tcp = true' 'Realm UDP disables TCP'
 assert_contains "$realm_config" 'use_udp = true' 'Realm UDP enabled'

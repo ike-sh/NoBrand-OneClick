@@ -25,9 +25,9 @@ class IntegrationQualificationTests(unittest.TestCase):
     (root/'src/new.sh').write_text(payload)
     self.assertTrue(audit.violations(root),payload)
  def test_release_and_rollback_pins_are_separate(self):
-  self.assertEqual(q.sc.RELEASE['version'],'v0.6.9')
-  self.assertEqual(q.sc.RELEASE['commit'],'2d0e1402e50221979753c20f617d87e483e6a2b5')
-  self.assertEqual(set(q.sc.RELEASE['rollback_releases']),{'v0.4.0','v0.5.0','v0.6.4','v0.6.5','v0.6.7'})
+  self.assertEqual(q.sc.RELEASE['version'],'v0.7.1')
+  self.assertEqual(q.sc.RELEASE['commit'],'9a1347c922c208245cefba58a20b07427c7590a5')
+  self.assertEqual(set(q.sc.RELEASE['rollback_releases']),{'v0.4.0','v0.5.0','v0.6.4','v0.6.5','v0.6.7','v0.6.9'})
   self.assertFalse(q.sc.RELEASE['capabilities']['vless-sudoku']['requires_external_xray'])
  def test_exact_integration_inventory_and_workflow(self):
   self.assertEqual(q.review_integrity()['result'],'PASS')

@@ -1,10 +1,10 @@
 {
   "repository": "ike-sh/Splicore",
-  "version": "v0.6.9",
-  "commit": "2d0e1402e50221979753c20f617d87e483e6a2b5",
+  "version": "v0.7.1",
+  "commit": "9a1347c922c208245cefba58a20b07427c7590a5",
   "checksum_asset": "SHA256SUMS",
-  "checksum_sha256": "d1a4c7c0306b2dc09ce53d8f1fb8427be9b6d471e9247a0576c9f5e7a6aa6311",
-  "qualification": "Official Splicore v0.6.9",
+  "checksum_sha256": "d6484105f484f15d42f9b13dcaba07936ac390709e83e1e8f9acea8de9eba86c",
+  "qualification": "Official Splicore v0.7.1",
   "commit_witness": true,
   "rollback_releases": {
     "v0.4.0": {
@@ -38,6 +38,37 @@
           "name": "splicore-v0.5.0-linux-arm64.tar.gz",
           "sha256": "c71c27dfa87c6bb55242b4be955a32fc4a9795c600f7bee73fcba3e43a4082f8",
           "binary_sha256": "21a38d8cb80270f67f34be32ff07816fcdecd2e4756817e4c98e4f99b8cfcedc"
+        }
+      },
+      "purpose": "Verify existing pre-upgrade snapshots only; never used for new downloads"
+    },
+    "v0.6.9": {
+      "version": "v0.6.9",
+      "commit": "2d0e1402e50221979753c20f617d87e483e6a2b5",
+      "commit_witness": true,
+      "vless_encryption": true,
+      "capabilities": {
+        "snell": {
+          "managed": true,
+          "versions": [
+            4,
+            5,
+            6
+          ]
+        },
+        "socks5": {
+          "managed": true
+        },
+        "ss2022": {
+          "managed": true
+        }
+      },
+      "assets": {
+        "amd64": {
+          "name": "splicore-v0.6.9-linux-amd64.tar.gz",
+          "sha256": "5a964c01a8208f9812449fd3b5be6e45a29e29de1cc69f8d2d2766787635aef2",
+          "binary_sha256": "7ed209943a39193f9691945ac08cb9eb161c1168a06b25abe778cfa2803294af",
+          "qualification": "Official release"
         }
       },
       "purpose": "Verify existing pre-upgrade snapshots only; never used for new downloads"
@@ -109,6 +140,12 @@
     }
   },
   "capabilities": {
+    "wireguard": {
+      "managed": true,
+      "backend": "userspace",
+      "max_peers": 128,
+      "fresh_install": "Managed IPv4 endpoint, public-only peers, independent keys and private client exports"
+    },
     "snell": {
       "managed": true,
       "versions": [4, 5, 6],
@@ -172,12 +209,12 @@
   },
   "assets": {
     "amd64": {
-      "name": "splicore-v0.6.9-linux-amd64.tar.gz",
-      "sha256": "5a964c01a8208f9812449fd3b5be6e45a29e29de1cc69f8d2d2766787635aef2",
-      "binary_sha256": "7ed209943a39193f9691945ac08cb9eb161c1168a06b25abe778cfa2803294af",
+      "name": "splicore-v0.7.1-linux-amd64.tar.gz",
+      "sha256": "f29bde002ad1603574ed43ea35f3e0f9c69c9446292b6ee357c0326393cfb07a",
+      "binary_sha256": "bccfca976386fff30cc8c507047db901d1b5ebb885dae4581b2a655d9e10d4af",
       "qualification": "Official release"
     }
   },
   "manifest_asset": "RELEASE_MANIFEST.json",
-  "manifest_sha256": "f09ed9d317efbbfad38195e556f9970bd0d3f981eb6156e67b0ebc234d760277"
+  "manifest_sha256": "eba0cfca7dd6fdb58ca01a793b06b261b70ef793d2972fe1538c9d4adc2583f2"
 }

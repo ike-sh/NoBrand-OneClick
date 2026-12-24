@@ -320,7 +320,7 @@ def presentation_candidate_integrity():
 
 
 def review_integrity():
-    if sc.RELEASE["version"] == "v0.6.9":
+    if sc.RELEASE["version"] == "v0.7.1":
         return review_native_integrity()
     historical = reviewed_integrity(tree=RELEASE_BASE)
     candidate = presentation_candidate_integrity()
@@ -333,8 +333,8 @@ def review_integrity():
 
 def review_native_integrity():
     """Check current release inputs against the approved integration inventory."""
-    manifest = json.loads((ROOT / "tests/fixtures/splicore-v069-integration.json").read_text())
-    require(manifest.get("baseline") == "c0fab054cfe122fe74af2202a1d85788155f8b82"
+    manifest = json.loads((ROOT / "tests/fixtures/splicore-v071-integration.json").read_text())
+    require(manifest.get("baseline") == "ca283f514066479207681cda70ce510cee76adc5"
             and manifest.get("splicore_commit") == sc.RELEASE["commit"], "integration baseline differs")
     expected = {str(p.relative_to(ROOT)) for folder, pattern in (
         ("src", "*.sh"), ("runtime", "*.py"), ("runtime", "*.json"), ("scripts", "*.sh"),
@@ -486,7 +486,7 @@ def prepare_assets(destination):
 def summarize(log, probe):
     require(log.endswith("[PASS] NoBrand test suite\n"), "regression completion marker missing")
     require(probe["result"] == "PASS" and probe["checks"] and all(v == "PASS" for v in probe["checks"].values()), "runtime result is incomplete")
-    if sc.RELEASE["version"] == "v0.6.9":
+    if sc.RELEASE["version"] == "v0.7.1":
         selected = set(re.findall(r"^  (tests/\S+\.sh)$", (ROOT / "scripts/test.sh").read_text(), re.M))
         executed = re.findall(r"^\[RUN\] (tests/\S+\.sh)$", log, re.M)
         require(set(executed) == selected and len(executed) == len(selected), "integration Bash tests missing or repeated")

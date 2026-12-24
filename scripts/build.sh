@@ -17,6 +17,7 @@ MODULES=(
   src/17-core-endpoint.sh
   src/18-core-nodes.sh
   src/19-splicore.sh
+  src/19-wireguard.sh
   src/20-platform-mieru.sh
   src/21-platform-xray-hy2.sh
   src/22-platform-snell.sh
@@ -137,6 +138,8 @@ trap cleanup EXIT HUP INT TERM
   command cat "${ROOT}/runtime/splicore-launch.py"
   printf '%s\n' "'''"
   command cat "${ROOT}/runtime/snell_v6_psk.py"
+  printf '\n'
+  command cat "${ROOT}/runtime/wireguard.py"
   printf '\n'
   command cat "${ROOT}/runtime/splicore.py"
   printf '%s\n' 'NOBRAND_SPLICORE_PY' '}' ''

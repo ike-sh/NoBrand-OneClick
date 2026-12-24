@@ -100,6 +100,7 @@ nb_splicore_call() (
   export USER_QUOTA_MB USER_EXPIRE USER_BANDWIDTH_MBPS USER_PACKAGE
   export PROFILE PROFILE_CLI MTU_CLI MULTIPLEXING_CLI HANDSHAKE_CLI TRAFFIC_CLI LOW_ENTROPY_CLI
   export PROTOCOL_CLI PORT_CLI PASSWORD_CLI ADVERTISE_CLI
+  export WG_PEER WG_MTU WG_SUBNET WG_POLICY WG_NEW_NAME WG_DNS
   export SS2022_METHOD SS2022_KEY SS2022_UDP
   export SNELL_VERSION SNELL_PSK SNELL_QUIC_PROXY TUIC_SNI TUIC_USER HY2_SNI SCRIPT_VERSION
   export SNELL_PSK_PROFILE SNELL_PSK_LENGTH
@@ -329,6 +330,9 @@ nb_splicore_protocol() {
     if [ "${DRY_RUN:-0}" -ne 1 ]; then
       nb_prepare_ingress_request || return 1
       nb_prepare_ingress_deployment "$INGRESS_PROFILE_ID" native-bind || return 1
+      if [ "$protocol" = wireguard ] && [ "${INGRESS_ENFORCEMENT_RESOLVED:-}" = strict ]; then
+        die 'Splicore WireGuard 仅支持通配 UDP 监听，无法保证 strict 入口限制。'; return 1
+      fi
       NOBRAND_SPLICORE_INGRESS_ID="$INGRESS_PROFILE_ID"
       NOBRAND_SPLICORE_LISTEN="$INGRESS_LISTEN_HOST"
       if [ "$protocol" = socks5 ]; then
@@ -358,18 +362,18 @@ nb_splicore_protocol() {
       if [ "$protocol" = ss2022 ]; then
         nb_ss2022_prompt_options || return 1
       fi
-      if [[ "$protocol" = mieru || "$protocol" = socks5 || "$protocol" = ss2022 || "$protocol" = snell ]] && [ -z "${PORT:-}" ]; then
+      if [[ "$protocol" = mieru || "$protocol" = socks5 || "$protocol" = ss2022 || "$protocol" = snell || "$protocol" = wireguard ]] && [ -z "${PORT:-}" ]; then
         read_tty PORT "$(t '服务端真实监听端口（回车自动分配）：' 'Server listen port (Enter to allocate): ')" || return 1
       fi
     fi
     transport=TCP
-    case "$protocol" in tuic|hysteria2) transport=UDP ;; mieru) transport="${PROTOCOL:-TCP}" ;; esac
+    case "$protocol" in tuic|hysteria2|wireguard) transport=UDP ;; mieru) transport="${PROTOCOL:-TCP}" ;; esac
     transport="${transport^^}"
     local allocation="$transport"
     if { [ "$protocol" = ss2022 ] && [ "${SS2022_UDP:-on}" = on ]; } || { [ "$protocol" = snell ] && [ "$SNELL_VERSION" = 5 ]; }; then
       allocation=TCP+UDP
     fi
-    if [ -z "${PORT:-}" ] && { [ "${DRY_RUN:-0}" -ne 1 ] || [ "$protocol" = ss2022 ]; }; then
+    if [ -z "${PORT:-}" ]; then
       if [ "${DRY_RUN:-0}" -eq 1 ]; then nb_prepare_ingress_request || return 1; fi
       PORT="$(nb_select_available_port "$allocation" "$INGRESS_PROFILE_ID")" || return 1
     fi
@@ -470,7 +474,7 @@ nb_splicore_protocol() {
   output="$(nb_splicore_call protocol --protocol "$protocol" --operation "$operation" \
     --selector "$selector" "${runtime_options[@]}")" || return $?
   case "$operation:$protocol" in
-    *:ss2022|export:snell|install:socks5|export:socks5|export:vless-sudoku|subscription:vless-sudoku) ;;
+    *:wireguard|*:ss2022|export:snell|install:socks5|export:socks5|export:vless-sudoku|subscription:vless-sudoku) ;;
     show:*|client-config:*|export:*|user-show:*) human_output=1 ;;
     install:*|reconfigure:vless-sudoku|user-add:mieru)
       if [ "${DRY_RUN:-0}" -ne 1 ]; then human_output=1; fi
@@ -556,6 +560,10 @@ nb_splicore_route_main() {
   case "${ACTION:-}" in
     nobrand-runtime) nb_splicore_call "${NOBRAND_RUNTIME_ARGS[@]}" ;;
     nobrand-mieru-set-port) nb_splicore_protocol mieru set-port "$NOBRAND_NATIVE_SELECTOR" ;;
+    nobrand-wg)
+      if [ "$NOBRAND_NATIVE_ACTION" = menu ]; then wireguard_menu_loop; return $?; fi
+      nb_wg_run "$NOBRAND_NATIVE_ACTION" "$NOBRAND_NATIVE_SELECTOR"
+      ;;
     nobrand-ss2022)
       [ "$NOBRAND_NATIVE_ACTION" != menu ] || { NOBRAND_SPLICORE_HANDLED=0; return 0; }
       nb_splicore_protocol ss2022 "$NOBRAND_NATIVE_ACTION" "$NOBRAND_NATIVE_SELECTOR"

@@ -29,11 +29,14 @@ usage() {
   cat <<EOF
 NoBrand-OneClick ${SCRIPT_VERSION} / Splicore ${SPLICORE_VERSION}
 用法 / Usage: nobrand <protocol> <action> [options]
-协议 / Protocols: mieru, snell, hy2, tuic, vless-reality, vless-sudoku, socks5, ss2022, ssh, forward
+协议 / Protocols: mieru, snell, hy2, tuic, vless-reality, vless-sudoku, socks5, ss2022, wg, ssh, forward
 Actions: install, show, status, doctor, start, stop, restart, uninstall
-Fresh install: --port PORT --advertise-host HOST -y
+Fresh install: [--port PORT] --advertise-host HOST -y
 Mieru: --protocol TCP|UDP|BOTH --user NAME --password VALUE --mtu 1400
 Mieru / SOCKS5: set-port --name NAME --port PORT
+WireGuard: wg install [--name NAME] [--peer DEVICE] [--subnet CIDR] [--port PORT]
+  wg peer add|list|rename|enable|disable|rotate|remove|policy --name NAME [--peer DEVICE]
+  wg export --name NAME --peer DEVICE [--format conf|qr|mihomo|sing-box|surge]
 SS2022: --method METHOD --udp on|off [--key BASE64]; export --name NAME --format json|uri|mihomo|sing-box
 Snell: --version 4|5|6; QUIC Proxy Mode is unsupported.
 REALITY: --target COVER_HOST --target-port 443; native Vision and Local Tunnel Guard.
@@ -271,6 +274,66 @@ parse_nobrand_native_args() {
   esac
   ACTION="nobrand-$protocol"
   [ "$protocol" != mieru ] || ACTION="nobrand-mieru-set-port"
+  NOBRAND_ARGS_HANDLED=1
+}
+
+# Managed WireGuard shares the native daemon, lifecycle lock and port registry.
+parse_nobrand_wg_args() {
+  local op="${1:-menu}" rc
+  [ "$#" -eq 0 ] || shift
+  if [ "$op" = peer ]; then
+    op="peer-${1:-list}"
+    [ "$#" -eq 0 ] || shift
+  fi
+  case "$op" in
+    help|-h|--help) ACTION=nobrand-help; NOBRAND_ARGS_HANDLED=1; return 0 ;;
+    menu|install|status|doctor|start|stop|remove|set-port|set-endpoint|set-mtu|export|peer-list|peer-add|peer-enable|peer-disable|peer-remove|peer-rotate|peer-rename|peer-policy) ;;
+    show) op=status ;;
+    *) die "未知 WireGuard 操作: $op"; return 1 ;;
+  esac
+  NOBRAND_NATIVE_SELECTOR="" NOBRAND_SPLICORE_EXPORT_FORMAT=""
+  WG_PEER="" WG_MTU="" WG_SUBNET="" WG_POLICY="" WG_NEW_NAME="" WG_DNS=""
+  while [ "$#" -gt 0 ]; do
+    case "$op:$1" in
+      menu:*) die 'wg menu 不接受参数'; return 1 ;;
+      *:--name|install:--peer|peer-*:--peer|export:--peer|install:--subnet|install:--dns|install:--mtu|set-mtu:--mtu|\
+      peer-rename:--new-name|install:--policy|peer-policy:--policy|peer-add:--policy|export:--format)
+        [ -n "${2:-}" ] && [[ "$2" != --* ]] || { die "$1 缺少参数"; return 1; }
+        case "$1" in
+          --name) NOBRAND_NATIVE_SELECTOR="$2" ;;
+          --peer) WG_PEER="$2" ;;
+          --subnet) WG_SUBNET="$2" ;;
+          --mtu) WG_MTU="$2" ;;
+          --dns) WG_DNS="$2" ;;
+          --new-name) WG_NEW_NAME="$2" ;;
+          --policy) case "$2" in public|lan) WG_POLICY="$2" ;; *) die '--policy public|lan'; return 1 ;; esac ;;
+          --format) case "$2" in conf|mihomo|sing-box|surge|qr) NOBRAND_SPLICORE_EXPORT_FORMAT="$2" ;; *) die '不支持的 WireGuard 配置格式'; return 1 ;; esac ;;
+        esac
+        shift 2 ;;
+      install:--port|set-port:--port|install:--ingress-profile|install:--advertise-*|set-endpoint:--advertise-host|\
+      set-endpoint:--advertise-port|install:--dry-run|*:--yes|*:-y)
+        rc=0; parse_nobrand_common_option "$1" "${2:-}" || rc=$?
+        case "$rc" in 0) shift ;; 2) shift 2 ;; *) die "未知 WireGuard 参数: $1"; return 1 ;; esac ;;
+      *) die "未知 WireGuard 参数: $1"; return 1 ;;
+    esac
+  done
+  case "$op" in
+    menu|install|status|doctor) ;;
+    *) [ -n "$NOBRAND_NATIVE_SELECTOR" ] || { die '请指定 --name 节点名'; return 1; } ;;
+  esac
+  case "$op" in
+    peer-list) ;;
+    export|peer-*) [ -n "$WG_PEER" ] || { die '请指定 --peer 设备名或 ID'; return 1; } ;;
+  esac
+  case "$op" in
+    set-port) [ -n "$PORT" ] || { die '请指定 --port'; return 1; } ;;
+    set-endpoint) [ -n "$ADVERTISE_HOST" ] || { die '请指定 --advertise-host'; return 1; } ;;
+    set-mtu) [ -n "$WG_MTU" ] || { die '请指定 --mtu'; return 1; } ;;
+    peer-rename) [ -n "$WG_NEW_NAME" ] || { die '请指定 --new-name'; return 1; } ;;
+    peer-policy) [ -n "$WG_POLICY" ] || { die '请指定 --policy'; return 1; } ;;
+  esac
+  NOBRAND_NATIVE_ACTION="$op"
+  ACTION=nobrand-wg
   NOBRAND_ARGS_HANDLED=1
 }
 
@@ -797,6 +860,10 @@ detect_nobrand_entry() {
       shift
       parse_nobrand_snell_args "$@"
       ;;
+    wg|wireguard)
+      shift
+      parse_nobrand_wg_args "$@"
+      ;;
     ss2022)
       shift
       parse_nobrand_ss2022_args "$@"
@@ -863,8 +930,9 @@ detect_nobrand_entry() {
         case "$1" in
           --protocol)
             NOBRAND_PROTOCOL_FILTER="${2:-}"
+            if [ "$NOBRAND_PROTOCOL_FILTER" = wg ]; then NOBRAND_PROTOCOL_FILTER=wireguard; fi
             [ -n "$NOBRAND_PROTOCOL_FILTER" ] \
-              || die "--protocol 需要 mieru、snell、hy2、tuic、vless-reality、vless-sudoku、socks5、ss2022、ssh 或 forward"
+              || die "--protocol 需要 mieru、snell、hy2、tuic、vless-reality、vless-sudoku、socks5、ss2022、wg、ssh 或 forward"
             shift 2
             ;;
           *) die "未知 nodes 参数: $1" ;;

@@ -30,9 +30,9 @@ import socks5_probe as socks
 from splicore_native_probe import Supervisor, sc, stop, vacant
 
 HOST = '127.0.0.1'
-# https://github.com/ike-sh/Splicore/releases/tag/v0.6.9
-CORE = '7ed209943a39193f9691945ac08cb9eb161c1168a06b25abe778cfa2803294af'
-COMMIT = '2d0e1402e50221979753c20f617d87e483e6a2b5'
+# https://github.com/ike-sh/Splicore/releases/tag/v0.7.1
+CORE = 'bccfca976386fff30cc8c507047db901d1b5ebb885dae4581b2a655d9e10d4af'
+COMMIT = '9a1347c922c208245cefba58a20b07427c7590a5'
 # https://github.com/SagerNet/sing-box/releases/download/v1.14.1/sing-box-1.14.1-linux-amd64.tar.gz
 CLIENT_ARCHIVE = '12cb2816b52febb356f6a885b740cc8758c3f30b8ae0ca8edba80f0d2d35343f'
 CLIENT = '9334a1c1fe97234911afaedd37226667ebdb3dab2abe383f2c4ae1387706dad9'
@@ -305,7 +305,7 @@ def lifecycle(work, runtime, supervisor, client, targets, artifacts, report):
 
 def probe(args, report):
     need(platform.system() == 'Linux' and platform.machine() in ('amd64', 'x86_64'), 'Linux amd64 required')
-    need(sc.RELEASE['version'] == 'v0.6.9' and sc.RELEASE['commit'] == COMMIT, 'manager release pin mismatch')
+    need(sc.RELEASE['version'] == 'v0.7.1' and sc.RELEASE['commit'] == COMMIT, 'manager release pin mismatch')
     if args.native_storage:
         # Never require or accept host root for this optional production-path test.
         mapping = Path('/proc/self/uid_map').read_text().split()
@@ -402,7 +402,7 @@ def main():
     parser.add_argument('--native-storage', action='store_true', help='test production DB/witness restore in an unprivileged, private user/net namespace')
     parser.add_argument('--case', action='append', choices=CASES, help='select a subset (default: all six)')
     args = parser.parse_args()
-    report = dict(result='FAIL', stage='preflight', core='v0.6.9', commit=COMMIT, core_sha256=CORE,
+    report = dict(result='FAIL', stage='preflight', core='v0.7.1', commit=COMMIT, core_sha256=CORE,
                   client='SagerNet/sing-box v1.14.1', client_archive_sha256=CLIENT_ARCHIVE, linux=platform.release(),
                   machine=platform.machine(), scope='IPv4 loopback; test supervisor; no host init/firewall or QUIC qualification',
                   tcp_bytes=TCP_BYTES, udp_packet_sizes=UDP_SIZES, profiles={})

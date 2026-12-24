@@ -10,11 +10,11 @@ import json
 RELEASE = json.loads(r'''
 {
   "repository": "ike-sh/Splicore",
-  "version": "v0.6.9",
-  "commit": "2d0e1402e50221979753c20f617d87e483e6a2b5",
+  "version": "v0.7.1",
+  "commit": "9a1347c922c208245cefba58a20b07427c7590a5",
   "checksum_asset": "SHA256SUMS",
-  "checksum_sha256": "d1a4c7c0306b2dc09ce53d8f1fb8427be9b6d471e9247a0576c9f5e7a6aa6311",
-  "qualification": "Official Splicore v0.6.9",
+  "checksum_sha256": "d6484105f484f15d42f9b13dcaba07936ac390709e83e1e8f9acea8de9eba86c",
+  "qualification": "Official Splicore v0.7.1",
   "commit_witness": true,
   "rollback_releases": {
     "v0.4.0": {
@@ -48,6 +48,37 @@ RELEASE = json.loads(r'''
           "name": "splicore-v0.5.0-linux-arm64.tar.gz",
           "sha256": "c71c27dfa87c6bb55242b4be955a32fc4a9795c600f7bee73fcba3e43a4082f8",
           "binary_sha256": "21a38d8cb80270f67f34be32ff07816fcdecd2e4756817e4c98e4f99b8cfcedc"
+        }
+      },
+      "purpose": "Verify existing pre-upgrade snapshots only; never used for new downloads"
+    },
+    "v0.6.9": {
+      "version": "v0.6.9",
+      "commit": "2d0e1402e50221979753c20f617d87e483e6a2b5",
+      "commit_witness": true,
+      "vless_encryption": true,
+      "capabilities": {
+        "snell": {
+          "managed": true,
+          "versions": [
+            4,
+            5,
+            6
+          ]
+        },
+        "socks5": {
+          "managed": true
+        },
+        "ss2022": {
+          "managed": true
+        }
+      },
+      "assets": {
+        "amd64": {
+          "name": "splicore-v0.6.9-linux-amd64.tar.gz",
+          "sha256": "5a964c01a8208f9812449fd3b5be6e45a29e29de1cc69f8d2d2766787635aef2",
+          "binary_sha256": "7ed209943a39193f9691945ac08cb9eb161c1168a06b25abe778cfa2803294af",
+          "qualification": "Official release"
         }
       },
       "purpose": "Verify existing pre-upgrade snapshots only; never used for new downloads"
@@ -119,6 +150,12 @@ RELEASE = json.loads(r'''
     }
   },
   "capabilities": {
+    "wireguard": {
+      "managed": true,
+      "backend": "userspace",
+      "max_peers": 128,
+      "fresh_install": "Managed IPv4 endpoint, public-only peers, independent keys and private client exports"
+    },
     "snell": {
       "managed": true,
       "versions": [4, 5, 6],
@@ -182,14 +219,14 @@ RELEASE = json.loads(r'''
   },
   "assets": {
     "amd64": {
-      "name": "splicore-v0.6.9-linux-amd64.tar.gz",
-      "sha256": "5a964c01a8208f9812449fd3b5be6e45a29e29de1cc69f8d2d2766787635aef2",
-      "binary_sha256": "7ed209943a39193f9691945ac08cb9eb161c1168a06b25abe778cfa2803294af",
+      "name": "splicore-v0.7.1-linux-amd64.tar.gz",
+      "sha256": "f29bde002ad1603574ed43ea35f3e0f9c69c9446292b6ee357c0326393cfb07a",
+      "binary_sha256": "bccfca976386fff30cc8c507047db901d1b5ebb885dae4581b2a655d9e10d4af",
       "qualification": "Official release"
     }
   },
   "manifest_asset": "RELEASE_MANIFEST.json",
-  "manifest_sha256": "f09ed9d317efbbfad38195e556f9970bd0d3f981eb6156e67b0ebc234d760277"
+  "manifest_sha256": "eba0cfca7dd6fdb58ca01a793b06b261b70ef793d2972fe1538c9d4adc2583f2"
 }
 ''')
 LAUNCHER = r'''
@@ -504,6 +541,406 @@ def generate_snell_v6_psk(kind="ascii", length=48, max_attempts=500000):
             return key.decode("ascii")
     return None
 
+"""Managed WireGuard adapters, loaded in the NoBrand runtime namespace.
+
+Only private desired state holds client credentials. Splicore receives its
+server key and each peer's public material and PSK through 0600 files.
+"""
+
+
+def wg_nodes(graph):
+    return [n for n in graph["nodes"] if n["protocol"] == "wireguard"]
+
+
+def wg_peers(node):
+    return node["document"]["settings"]["peers"]
+
+
+def wg_label(value):
+    require(isinstance(value, str) and value.strip() == value and 0 < len(value.encode()) <= 64
+            and value.isprintable() and not any(c in value for c in "|[]=,") and not value.startswith("-"),
+            "CONFIG_INVALID", "invalid WireGuard node or peer name")
+    return value
+
+
+def wg_pair(preview=False):
+    if preview:
+        # No persistent or usable credentials are needed for a redacted plan.
+        return tuple(base64.b64encode(secrets.token_bytes(32)).decode() for _ in range(2))
+    # Use the manager's OpenSSL X25519 provider, with standard padded Base64.
+    return tuple(base64.b64encode(base64.urlsafe_b64decode(k + "=")).decode() for k in reality_keypair())
+
+
+def wg_network(value):
+    try:
+        network = ipaddress.IPv4Network(value)
+    except ValueError as exc:
+        raise Failure("CONFIG_INVALID", "use a private IPv4 network, e.g. 10.66.0.0/24") from exc
+    require(16 <= network.prefixlen <= 30 and any(network.subnet_of(ipaddress.ip_network(block))
+            for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")),
+            "CONFIG_INVALID", "WireGuard needs a private IPv4 /16 to /30 network")
+    return network
+
+
+def wg_pool(graph, requested):
+    occupied = [wg_network(n["document"]["settings"]["network"]) for n in wg_nodes(graph)]
+    if shutil.which("ip"):
+        result = command(["ip", "-j", "-4", "route", "show", "table", "all"], ok=False)
+        if result.returncode == 0:
+            for route in json.loads(result.stdout):
+                destination = route.get("dst")
+                if destination and destination not in ("default", "0.0.0.0/0"):
+                    occupied.append(ipaddress.IPv4Network(destination, strict=False))
+    candidates = [requested] if requested else ("10.66.%d.0/24" % i for i in range(256))
+    for raw in candidates:
+        network = wg_network(raw)
+        if not any(other.overlaps(network) for other in occupied):
+            return str(network)
+    raise Failure("CONFIG_INVALID", "WireGuard subnet overlaps an existing route or node, specify --subnet")
+
+
+def wg_peer(node, name, policy="public", preview=False):
+    peers = wg_peers(node)
+    require(len(peers) < 128 and not any(name in (p["name"], p["id"]) for p in peers),
+            "CONFIG_INVALID", "duplicate peer or peer limit reached")
+    wg_label(name)
+    network = wg_network(node["document"]["settings"]["network"])
+    occupied = {p["address"] for p in peers}  # Disabled peers retain their addresses.
+    ip = next((str(v) for v in network.hosts() if v != network[1] and str(v) not in occupied), None)
+    require(ip, "CONFIG_INVALID", "no free WireGuard peer address")
+    private, public = wg_pair(preview)
+    return {"id": "p" + uuid.uuid4().hex[:16], "name": name, "enabled": True, "address": ip,
+            "private_key": private, "public_key": public, "pre_shared_key": base64.b64encode(secrets.token_bytes(32)).decode(),
+            "policy": policy}
+
+
+def wg_policy(peer):
+    return {"deny_local": True, "public_only": peer["policy"] == "public"}
+
+
+def wg_public(peer):
+    return {**{k: peer[k] for k in ("id", "name", "enabled", "public_key", "pre_shared_key")},
+            "allowed_ips": [peer["address"] + "/32"], "policy": wg_policy(peer)}
+
+
+def wg_config(node):
+    doc = node["document"]
+    settings = doc["settings"]
+    network = wg_network(settings["network"])
+    return {"managed": True, "backend": "userspace", "tag": node["id"],
+            "addresses": [str(network[1]) + "/" + str(network.prefixlen)],
+            "private_key": doc["server_secret"]["private_key"], "listen_port": doc["listener"]["port"],
+            "mtu": settings["mtu"], "peers": [wg_public(peer) for peer in wg_peers(node)]}
+
+
+def wg_check(node):
+    doc = node["document"]
+    settings = doc["settings"]
+    keys(settings, {"network", "mtu", "peers", "dns"}, "WireGuard settings")
+    keys(doc["server_secret"], {"private_key", "public_key"}, "WireGuard server")
+    wg_label(node["client"]["name"])
+    require(doc["listener"]["host"] == "0.0.0.0" and type(settings["mtu"]) is int
+            and 1280 <= settings["mtu"] <= 9000 and isinstance(settings["peers"], list)
+            and len(settings["peers"]) <= 128 and isinstance(endpoint_ip(settings["dns"]), ipaddress.IPv4Address),
+            "CONFIG_INVALID", "invalid WireGuard listener, MTU, DNS or peer list")
+    network = wg_network(settings["network"])
+    names, addresses, public = set(), {network[0], network[1], network[-1]}, set()
+    for entry in [doc["server_secret"]] + settings["peers"]:
+        for key in ("private_key", "public_key", "pre_shared_key") if entry is not doc["server_secret"] else ("private_key", "public_key"):
+            value = entry.get(key)
+            require(isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9+/]{43}=", value)
+                    and base64.b64decode(value) != bytes(32), "CONFIG_INVALID", "invalid WireGuard key")
+        require(entry["public_key"] not in public, "CONFIG_INVALID", "duplicate WireGuard public key")
+        public.add(entry["public_key"])
+    for peer in settings["peers"]:
+        keys(peer, {"id", "name", "enabled", "address", "private_key", "public_key", "pre_shared_key", "policy"}, "WireGuard peer")
+        ip = endpoint_ip(peer["address"])
+        label = wg_label(peer["name"])
+        pid = identifier(peer["id"])
+        require(isinstance(ip, ipaddress.IPv4Address) and ip in network and ip not in addresses
+                and type(peer["enabled"]) is bool and peer["policy"] in ("public", "lan")
+                and label not in names and pid not in names and label != pid,
+                "CONFIG_INVALID", "invalid or duplicate WireGuard peer")
+        names.update((label, pid))
+        addresses.add(ip)
+
+
+def wg_client(node, peer, fmt):
+    doc = node["document"]
+    settings = doc["settings"]
+    host, port = (doc["display_endpoint"][k] for k in ("host", "port"))
+    endpoint = ("[" + host + "]" if ":" in host else host) + ":" + str(port)
+    public, private, psk = doc["server_secret"]["public_key"], peer["private_key"], peer["pre_shared_key"]
+    address, dns, mtu = peer["address"], settings["dns"], settings["mtu"]
+    label = node["client"]["name"] + "-" + peer["name"]
+    conf = (f"[Interface]\nPrivateKey = {private}\nAddress = {address}/32\nDNS = {dns}\nMTU = {mtu}\n\n"
+            f"[Peer]\nPublicKey = {public}\nPresharedKey = {psk}\nEndpoint = {endpoint}\n"
+            "AllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25\n")
+    if fmt in ("conf", "qr"):
+        return conf
+    if fmt == "mihomo":
+        fields = {"name": label, "type": "wireguard", "server": host, "port": port,
+                  "ip": address, "private-key": private, "public-key": public, "pre-shared-key": psk,
+                  "allowed-ips": ["0.0.0.0/0"], "persistent-keepalive": 25, "mtu": mtu,
+                  "udp": True, "remote-dns-resolve": True, "dns": [dns]}
+        return "- " + "\n  ".join(k + ": " + json.dumps(v, ensure_ascii=False) for k, v in fields.items())
+    if fmt == "sing-box":
+        return {"type": "wireguard", "tag": label, "address": [address + "/32"], "private_key": private,
+                "mtu": mtu, "peers": [{"address": host, "port": port, "public_key": public,
+                "pre_shared_key": psk, "allowed_ips": ["0.0.0.0/0"], "persistent_keepalive_interval": 25}]}
+    if fmt == "surge":
+        ref = "wg-" + peer["id"]
+        return (f"[Proxy]\n{label} = wireguard, section-name={ref}\n\n[WireGuard {ref}]\n"
+                f"private-key = {private}\nself-ip = {address}\ndns-server = {dns}\nmtu = {mtu}\n"
+                f"peer = (public-key = {public}, preshared-key = {psk}, allowed-ips = 0.0.0.0/0, "
+                f"endpoint = {endpoint}, keepalive = 25)")
+    raise Failure("CONFIG_INVALID", "unknown WireGuard export format")
+
+
+def wg_call(generation, action, tag=None, data=None, *, revision=None, peer=None, binary=None):
+    args = [binary or generation / "splicore", "wireguard", *action.split(), "--config", generation / "bootstrap.yaml"]
+    if tag:
+        args += ["--tag", tag]
+    if revision is not None:
+        args += ["--revision", str(revision)]
+    if peer:
+        args += ["--id", peer]
+    if data is None:
+        result = json.loads(command(args, "WIREGUARD").stdout)
+        if action == "status":
+            # Splicore identity.Revision uses a decimal JSON string. Compare
+            # revisions numerically across 9 -> 10 and persist only integers.
+            raw = result.get("revision")
+            require(isinstance(raw, str) and re.fullmatch("[1-9][0-9]{0,18}", raw) and int(raw) < 2**63,
+                    "WIREGUARD", "invalid managed endpoint revision")
+            result["revision"] = int(raw)
+        return result
+    with tempfile.TemporaryDirectory(prefix=".wg-", dir=generation) as tmp:
+        path = Path(tmp) / "input.json"
+        save(path, data)
+        return json.loads(command([*args, "--file", path], "WIREGUARD").stdout)
+
+
+def wg_ingress(node):
+    return {"resource": "local-inbound", "action": "create", "local_inbound": {
+        "id": str(uuid.UUID(bytes=hashlib.sha256(("wg-" + node["id"]).encode()).digest()[:16], version=4)),
+        "name": "NoBrand WireGuard " + node["id"], "kind": "endpoint",
+        "endpoint_tag": node["id"], "selected_outbound": "direct"}}
+
+
+def wg_matches(node, status):
+    config = wg_config(node)
+    peers = {p["id"]: p for p in status.get("peers") or []}
+    if not (status.get("managed") and status.get("tag") == node["id"]
+            and status.get("revision", 0) > 0 and bool(status.get("start_requested")) == node["enabled"]
+            and all(status.get(k) == config[k] for k in ("addresses", "listen_port", "mtu"))
+            and len(peers) == len(config["peers"])):
+        return False
+    for peer in config["peers"]:
+        live = peers.get(peer["id"], {})
+        if not live.get("has_psk") or any(live.get(k) != peer[k] for k in ("name", "public_key", "enabled", "allowed_ips")):
+            return False
+        policy = live.get("policy") or {}
+        if policy.get("allow") or policy.get("deny") or any(bool(policy.get(k)) != v for k, v in peer["policy"].items()):
+            return False
+    return True
+
+
+def wg_report(node, status=None):
+    info = listener_summary(node)
+    live = {p["id"]: p for p in (status or {}).get("peers") or []}
+    settings = node["document"]["settings"]
+    info.update(network=settings["network"], mtu=settings["mtu"], dns=settings["dns"],
+                state=(status or {}).get("state", "UNKNOWN"), peers=[])
+    for peer in wg_peers(node):
+        row = {key: peer[key] for key in ("id", "name", "address", "enabled", "policy")}
+        row.update({k: v for k, v in live.get(peer["id"], {}).items() if k in ("rx_bytes", "tx_bytes", "last_handshake")})
+        info["peers"].append(row)
+    return info
+
+
+def wg_find(items, selector, category):
+    matches = [p for p in items if selector in (p["id"], p.get("name", p.get("client", {}).get("name")))]
+    require(len(matches) == 1, "CONFIG_INVALID", "select one WireGuard " + category + " by name or ID")
+    return matches[0]
+
+
+def wg_int(value, low, high, option):
+    require(re.fullmatch("[0-9]{1,5}", value or "") and low <= int(value) <= high,
+            "CONFIG_INVALID", option + " outside allowed range")
+    return int(value)
+
+
+def wg_install(graph, name, preview=False):
+    env = os.environ
+    name = wg_label(name or "wg-1")
+    require(not any(name in (n["id"], n["client"]["name"]) for n in wg_nodes(graph)),
+            "CONFIG_INVALID", "WireGuard node already exists")
+    network = wg_pool(graph, env.get("WG_SUBNET"))
+    port = wg_int(env.get("PORT"), 1, 65535, "port")
+    host = env.get("ADVERTISE_HOST") or env.get("NOBRAND_SPLICORE_AUTO_HOST", "")
+    private, public = wg_pair(preview)
+    settings = {"network": network, "peers": [], "mtu": wg_int(env.get("WG_MTU") or "1420", 1280, 9000, "MTU"),
+                "dns": env.get("WG_DNS") or "1.1.1.1"}
+    doc = {"schema": 1, "settings": settings, "listener": {"host": "0.0.0.0", "port": port},
+           "display_endpoint": {"host": host, "port": wg_int(env.get("ADVERTISE_PORT") or str(port), 1, 65535, "display port")},
+           "server_secret": {"private_key": private, "public_key": public}}
+    node = {"id": "wg-" + uuid.uuid4().hex[:16], "protocol": "wireguard", "enabled": True, "document": doc,
+            "client": {"name": name, "display_port_policy": env.get("NOBRAND_SPLICORE_DISPLAY_PORT_POLICY")
+                       or ("custom" if env.get("ADVERTISE_PORT") else "follow-actual")},
+            "ingress": {"profile_id": env.get("NOBRAND_SPLICORE_INGRESS_ID", "")}}
+    settings["peers"].append(wg_peer(node, env.get("WG_PEER") or "peer-1", env.get("WG_POLICY") or "public", preview))
+    graph["nodes"].append(node)
+    return node
+
+
+def wg_recover(runtime, generation):
+    # A kill between the core commit and desired.json rename must never cause
+    # the next generation to resurrect a removed device or a retired secret.
+    if not generation or not (generation / "wg-pending.json").exists():
+        return
+    path = generation / "wg-pending.json"
+    pending = load(path)
+    runtime.verify_installed_binary(generation)
+    before, after = pending["before"], pending["after"]
+    graph = load(generation / "desired.json")
+    require(graph in (before, after), "STATE_CHANGED", "WireGuard pending change has a different owner")
+    tag = pending["tag"]
+    status = wg_call(generation, "status", tag)
+    old_node, new_node = (wg_find(wg_nodes(g), tag, "node") for g in (before, after))
+    if wg_matches(new_node, status) and status["revision"] == pending["revision"] + 1:
+        runtime.firewall("open", runtime.firewall_pairs(after) - runtime.firewall_pairs(before))
+        save(generation / "desired.json", after)
+        runtime.firewall("close", runtime.firewall_pairs(before) - runtime.firewall_pairs(after))
+    elif wg_matches(old_node, status) and status["revision"] == pending["revision"]:
+        require(graph == before, "STATE_CHANGED", "WireGuard core reverted after desired state commit")
+        runtime.firewall("close", runtime.firewall_pairs(after) - runtime.firewall_pairs(before))
+    else:
+        raise Failure("STATE_CHANGED", "WireGuard commit differs from both snapshots, retain the private journal")
+    remove_file(path)
+    sync_dir(generation)
+
+
+def wg_change(runtime, generation, before, graph, node, operation, status, args):
+    render(graph)
+    runtime.check_external_ports(graph, before)
+    runtime.port_preflight(graph, generation)
+    if graph == before:
+        return
+    if operation == "set-endpoint":
+        save(generation / "desired.json", graph)
+        return
+    path = generation / "wg-pending.json"
+    save(path, {"before": before, "after": graph, "tag": node["id"], "revision": status["revision"]})
+    try:
+        runtime.firewall("open", runtime.firewall_pairs(graph) - runtime.firewall_pairs(before))
+        wg_call(generation, tag=node["id"], **args)
+    finally:
+        wg_recover(runtime, generation)
+    require(load(generation / "desired.json") == graph, "WIREGUARD", "WireGuard change did not commit")
+
+
+def wg_manage(runtime, operation, selector, artifacts, proxy, preview):
+    env = os.environ
+    who = env.get("WG_PEER", "")
+    fmt = env.get("NOBRAND_SPLICORE_EXPORT_FORMAT") or "conf"
+    require(fmt in ("conf", "qr", "mihomo", "sing-box", "surge"), "CONFIG_INVALID", "unknown WireGuard export format")
+    require(not preview or operation == "install", "CONFIG_INVALID", "WireGuard dry run requires install")
+    if operation in ("install", "remove"):
+        current = runtime.target(runtime.current)
+        graph = runtime.desired()
+        initial = copy.deepcopy(wg_nodes(graph))
+        if operation == "install":
+            node = wg_install(graph, selector, preview)
+        else:
+            node = wg_find(wg_nodes(graph), selector, "node")
+            graph["nodes"].remove(node)
+        if preview:
+            return redacted_plan(graph)
+        # Rebuild the complete client graph when adding/removing an ingress.
+        # Old endpoint references stay inside the private rollback generation.
+        result = runtime.deploy(graph, artifacts, proxy, expected_generation=current.name if current else "",
+                                expected_wg=initial)
+        if operation == "install":
+            return wg_client(node, wg_peers(node)[0], fmt)
+        return result
+    runtime.safe()
+    with runtime.locked():
+        runtime.recover()
+        current = runtime.target(runtime.current)
+        graph = runtime.desired()
+        nodes = wg_nodes(graph)
+        if not nodes and operation in ("status", "doctor") and not selector:
+            return {"nodes": []}
+        if current:
+            require(runtime.verify_installed_binary(current)["version"] == RELEASE["version"],
+                    "STATE_VERSION_UNSUPPORTED", "run nobrand runtime upgrade first")
+        if operation in ("status", "doctor", "peer-list"):
+            if selector:
+                nodes = [wg_find(nodes, selector, "node")]
+            result = {"nodes": []}
+            for node in nodes:
+                status = wg_call(current, "status", node["id"]) if (current / "control.sock").exists() else None
+                result["nodes"].append(wg_report(node, status))
+            if operation == "doctor":
+                result.update(runtime.health(current))
+            return result
+        before = copy.deepcopy(graph)
+        node = wg_find(nodes, selector, "node")
+        doc, tag = node["document"], node["id"]
+        peers = wg_peers(node)
+        if operation == "export":
+            peer = wg_find(peers, who, "peer")
+            return wg_client(node, peer, fmt)
+        status = wg_call(current, "status", tag)
+        require(wg_matches(node, status), "STATE_CHANGED", "WireGuard endpoint differs from saved configuration")
+        revision = status["revision"]
+        args = {"action": "update", "revision": revision}
+        if operation == "set-port":
+            port = wg_int(env.get("PORT"), 1, 65535, "port")
+            doc["listener"]["port"] = port
+            if node["client"]["display_port_policy"] == "follow-actual":
+                doc["display_endpoint"]["port"] = port
+            args["data"] = {"listen_port": port}
+        elif operation == "set-mtu":
+            mtu = wg_int(env.get("WG_MTU"), 1280, 9000, "MTU")
+            doc["settings"]["mtu"] = mtu
+            args["data"] = {"mtu": mtu}
+        elif operation == "set-endpoint":
+            doc["display_endpoint"] = {"host": env.get("ADVERTISE_HOST", ""),
+                                       "port": wg_int(env.get("ADVERTISE_PORT") or str(doc["listener"]["port"]), 1, 65535, "display port")}
+            node["client"]["display_port_policy"] = "custom" if env.get("ADVERTISE_PORT") else "follow-actual"
+        elif operation in ("start", "stop"):
+            node["enabled"] = operation == "start"
+            args = {"action": "start" if node["enabled"] else "close"}
+        elif operation == "peer-add":
+            peer = wg_peer(node, who, env.get("WG_POLICY") or "public")
+            peers.append(peer)
+            args.update(action="peer add", data=wg_public(peer))
+        elif operation in ("peer-remove", "peer-enable", "peer-disable", "peer-rotate", "peer-rename", "peer-policy"):
+            peer = wg_find(peers, who, "peer")
+            args.update(action="peer " + operation.split("-")[1], peer=peer["id"])
+            if operation == "peer-remove":
+                peers.remove(peer)
+            elif operation in ("peer-enable", "peer-disable"):
+                peer["enabled"] = operation == "peer-enable"
+            elif operation == "peer-rotate":
+                peer["private_key"], peer["public_key"] = wg_pair()
+                peer["pre_shared_key"] = base64.b64encode(secrets.token_bytes(32)).decode()
+                args["data"] = {k: peer[k] for k in ("public_key", "pre_shared_key")}
+            elif operation == "peer-rename":
+                peer["name"] = wg_label(env.get("WG_NEW_NAME", ""))
+                args.update(action="peer update", data={"name": peer["name"]})
+            else:
+                peer["policy"] = env.get("WG_POLICY")
+                args.update(action="peer update", data={"policy": wg_policy(peer)})
+        else:
+            raise Failure("CONFIG_INVALID", "unknown WireGuard operation")
+        wg_change(runtime, current, before, graph, node, operation, status, args)
+        if operation in ("peer-add", "peer-rotate"):
+            return wg_client(node, peer, fmt)
+        return wg_report(node, wg_call(current, "status", tag))
+
 """NoBrand's single-daemon adapter. Embedded into the standalone installer.
 
 Only public CLI/API operations are used. Canonical NoBrand intent is independent
@@ -548,6 +985,12 @@ except NameError:
     LAUNCHER = Path(__file__).with_name("splicore-launch.py").read_text()
 
 
+if "wg_manage" not in globals():
+    # scripts/build.sh embeds the same helpers before this module.
+    _wg_source = Path(__file__).with_name("wireguard.py")
+    exec(compile(_wg_source.read_bytes(), str(_wg_source), "exec"))
+
+
 class Failure(Exception):
     def __init__(self, category, detail):
         self.category = category
@@ -565,7 +1008,7 @@ Recommended:
 4. Import/use the newly generated client profiles."""
 
 TCP_PROTOCOLS = {"snell", "ss2022", "socks5", "vless-reality", "vless-sudoku"}
-PORT_EDIT_PROTOCOLS = {"mieru", "snell", "socks5", "ss2022"}
+PORT_EDIT_PROTOCOLS = {"wireguard", "mieru", "snell", "socks5", "ss2022"}
 SS2022_DEFAULT_METHOD = "2022-blake3-aes-128-gcm"
 SS2022_KEY_BYTES = {SS2022_DEFAULT_METHOD: 16, "2022-blake3-aes-256-gcm": 32,
                     "2022-blake3-chacha20-poly1305": 32}
@@ -1213,7 +1656,7 @@ def ss2022_udp_request(env, default=None):
 
 
 def ss2022_check(doc):
-    # v0.6.9's managed Shadowsocks codec takes users[].key (not password
+    # v0.7.1's managed Shadowsocks codec takes users[].key (not password
     # or server_key). No SIP023 identity chains or separate server secrets.
     require(isinstance(doc, dict) and doc.keys() <= {"schema", "name", "listener", "display_endpoint", "settings", "users"},
             "CONFIG_INVALID", "unsupported SS2022 creation fields")
@@ -1447,7 +1890,9 @@ def render(desired, validate_tls=True):
                     "CONFIG_INVALID", "invalid display port policy")
         settings = document.get("settings", {})
         transport = listener_transport(node)
-        if protocol == "mieru":
+        if protocol == "wireguard":
+            wg_check(node)
+        elif protocol == "mieru":
             keys(settings, {"transport", "mtu", "multiplex"}, "Mieru settings")
             require(transport in ("tcp", "udp"), "CONFIG_INVALID", "BOTH requires two mapped inbounds")
         elif protocol == "snell":
@@ -1472,7 +1917,7 @@ def render(desired, validate_tls=True):
                 tls_check(settings.get("tls", {}))
         if protocol == "ss2022":
             document["users"][0]["account_name"] = "nb-" + name + "-0"
-        elif protocol != "snell":
+        elif protocol not in ("snell", "wireguard"):
             users = document.get("users")
             require(isinstance(users, list) and 1 <= len(users) <= (1 if protocol == "socks5" else 16),
                     "CONFIG_INVALID", "invalid managed user count")
@@ -1489,8 +1934,8 @@ def render(desired, validate_tls=True):
         for network in client_transports(node):
             host = str(endpoint_ip(endpoint["host"]) or endpoint["host"].lower())
             owners = display_owners.setdefault((network, host, endpoint["port"]), set())
-            require(not owners or (protocol != "ss2022" and "ss2022" not in owners),
-                    "PORT_CONFLICT", "SS2022 client endpoint overlaps another managed node")
+            require(not owners or (protocol not in ("ss2022", "wireguard") and not owners.intersection({"ss2022", "wireguard"})),
+                    "PORT_CONFLICT", "SS2022 or WireGuard client endpoint overlaps another managed node")
             owners.add(protocol)
         for socket_transport, host, port, relay in node_bindings(node):
             if port == 0:
@@ -1504,8 +1949,13 @@ def render(desired, validate_tls=True):
             others.append((address, relay))
         if not node.get("enabled", True):
             continue
+        if protocol == "wireguard":
+            continue  # Managed endpoint, never passed to inbound plan/apply.
         family = {"vless-reality": "vless", "vless-sudoku": "vless", "ss2022": "shadowsocks"}.get(protocol, protocol)
         documents.append((name, family, document))
+    pools = [wg_network(n["document"]["settings"]["network"]) for n in wg_nodes(desired)]
+    require(len(pools) <= 64 and not any(a.overlaps(b) for i, a in enumerate(pools) for b in pools[i+1:]),
+            "CONFIG_INVALID", "too many WireGuard endpoints or overlapping tunnel subnets")
     require(len(documents) <= 64, "CONFIG_INVALID", "native inbound limit exceeded")
     guard_mutations(desired)
     for node in desired["nodes"]:
@@ -1526,6 +1976,8 @@ def redacted_plan(desired):
     for node in desired["nodes"]:
         try:
             documents = render(dict(empty(), nodes=[node]))
+            if node["protocol"] == "wireguard":
+                nodes.append(listener_summary(node))
             nodes.extend({"id": name, "protocol": protocol, "listener": doc["listener"]}
                          for name, protocol, doc in documents)
         except Failure as exc:
@@ -1942,6 +2394,9 @@ class Runtime:
             tx = load(self.transaction)
             self.validate_transaction(tx)
             result["generation"] = {key: tx.get(key) for key in ("phase", "candidate", "old", "error_code", "failed_phase")}
+        current = self.target(self.current) if self.current.is_symlink() else None
+        if current and (current / "wg-pending.json").exists():
+            result["wireguard"] = {"pending": True, "recovery": "check the managed endpoint revision"}
         return result
 
     def recover_lifecycle(self):
@@ -2041,6 +2496,8 @@ class Runtime:
             if protocol and node["protocol"] != protocol:
                 continue
             doc = node["document"]
+            if node["protocol"] == "wireguard" and (not node["enabled"] or not any(p["enabled"] for p in wg_peers(node))):
+                continue
             if node["protocol"] == "snell" and not node.get("enabled", True):
                 continue
             if node["protocol"] in ("socks5", "ss2022"):
@@ -2162,7 +2619,7 @@ class Runtime:
         caps = release.get('capabilities', {})
         for node in graph['nodes']:
             kind = node['protocol']
-            if kind in ('socks5', 'ss2022'):
+            if kind in ('socks5', 'ss2022', 'wireguard'):
                 require(caps.get(kind, {}).get('managed'), 'STATE_VERSION_UNSUPPORTED',
                         'Splicore ' + release['version'] + ' cannot run the configured ' + kind.upper() + ' nodes; snapshots retained')
             if kind == 'snell':
@@ -2310,10 +2767,23 @@ class Runtime:
                                restore_db=db if self.adapter != 'fixture' else None, acknowledge=acknowledge)
 
     def service_firewall_pairs(self, graph):
-        return set().union(*(self.firewall_pairs(graph, p) for p in ("snell", "socks5", "ss2022")))
+        return set().union(*(self.firewall_pairs(graph, p) for p in ("snell", "socks5", "ss2022", "wireguard")))
 
     def start(self, restart=False):
         with self.locked():
+            # An interrupted peer edit may need the service to come back
+            # before its committed revision can be read. Only explicit start
+            # and restart may bring up an inactive service for this purpose.
+            current = self.target(self.current)
+            if current and (current / "wg-pending.json").exists():
+                self.verify_generation_state(current)
+                service = Service(self.adapter, current, self.fixture)
+                if not service.call("active", ok=False):
+                    service.call("start")
+                    deadline = time.monotonic() + 15
+                    while not (current / "control.sock").exists():
+                        require(time.monotonic() < deadline, "SERVICE_START", "control socket did not appear")
+                        time.sleep(0.1)
             self.recover()
             current = self.target(self.current)
             require(current, "SERVICE_START", "runtime not installed")
@@ -2371,7 +2841,7 @@ class Runtime:
                 try:
                     with tarfile.open(temporary, "w:gz") as archive:
                         if unified:
-                            text = ("project=NoBrand-OneClick\nversion=" + os.environ.get("SCRIPT_VERSION", "4.5.0")
+                            text = ("project=NoBrand-OneClick\nversion=" + os.environ.get("SCRIPT_VERSION", "4.6.0")
                                     + "\nschema_version=3\nownership=nobrand-v3\ncontents=state,config\n")
                             info = tarfile.TarInfo("manifest.txt")
                             info.size, info.mode = len(text.encode()), 0o600
@@ -2535,6 +3005,8 @@ class Runtime:
 
     def protocol(self, protocol, operation, selector="", artifacts=None, proxy="", preview=False):
         self.refuse_legacy()
+        if protocol == "wireguard":
+            return wg_manage(self, operation, selector, artifacts, proxy, preview)
         created_tls = None
         if protocol == "ss2022":
             require(operation in ("install", "status", "doctor", "menu", "show", "export", "set-port", "set-endpoint", "set-listen",
@@ -2938,7 +3410,8 @@ class Runtime:
             path = generation / "documents" / (name + ".json")
             save(path, document)
             command([binary, "inbound", "validate", "--protocol", protocol, "--file", path])
-        if self.adapter != "fixture" and guard_mutations(load(generation / "desired.json")):
+        graph = load(generation / "desired.json")
+        if self.adapter != "fixture" and (guard_mutations(graph) or wg_nodes(graph)):
             # Native client validation is a control API operation. Use a private
             # temporary daemon with its client runtime stopped: no public or
             # guard listeners, no production pointers, no service cutover.
@@ -2970,7 +3443,12 @@ class Runtime:
 
     def apply_guards(self, generation, binary, desired):
         bootstrap = generation / "bootstrap.yaml"
-        for index, mutation in enumerate(guard_mutations(desired)):
+        endpoints = wg_nodes(desired)
+        for node in endpoints:
+            # The validation daemon stages endpoints without starting listeners.
+            wg_call(generation, "create", data=wg_config(node), binary=binary)
+        mutations = [wg_ingress(n) for n in endpoints] + guard_mutations(desired)
+        for index, mutation in enumerate(mutations):
             path, plan = generation / ("guard-" + str(index) + ".json"), generation / "plan.json"
             save(path, mutation)
             result = command([binary, "client", "plan", "--config", bootstrap, "--file", path], ok=False)
@@ -2985,7 +3463,8 @@ class Runtime:
         def bindings(graph):
             result = set()
             for node in graph["nodes"]:
-                if not node.get("enabled", True):
+                if not node.get("enabled", True) or (node["protocol"] == "wireguard"
+                        and not any(p["enabled"] for p in wg_peers(node))):
                     continue
                 result.update(node_bindings(node))
                 if node.get("guard"):
@@ -3017,8 +3496,11 @@ class Runtime:
         binary, bootstrap = generation / "splicore", generation / "bootstrap.yaml"
         desired = load(generation / "desired.json")
         self.apply_guards(generation, binary, desired)
-        if guard_mutations(desired):
+        if guard_mutations(desired) or wg_nodes(desired):
             command([binary, "client", "start", "--config", bootstrap])
+        for node in wg_nodes(desired):
+            if node["enabled"]:
+                wg_call(generation, "start", node["id"])
         for name, protocol, document in documents:
             path, plan = generation / "documents" / (name + ".json"), generation / "plan.json"
             result = command([binary, "inbound", "plan", "--protocol", protocol, "--config", bootstrap, "--file", path])
@@ -3037,7 +3519,7 @@ class Runtime:
     def health(self, generation, documents=None, record=False):
         documents = documents if documents is not None else render(load(generation / "desired.json"))
         result = command([generation / "splicore", "inbound", "list", "--config", generation / "bootstrap.yaml"], "HEALTH")
-        items = json.loads(result.stdout)["items"]
+        items = json.loads(result.stdout)["items"] or []
         require(len(items) == len(documents) and all(i.get("health") == "healthy" for i in items), "HEALTH", "inbound health/count differs")
         expected = {d[2]["name"] for d in documents}
         require({item["inbound"]["name"] for item in items} == expected, "HEALTH", "inbound identity differs")
@@ -3063,20 +3545,30 @@ class Runtime:
             mapping[name] = inbound["id"]
         if record:
             save(generation / "resource-map.json", mapping)
-        guards = guard_mutations(load(generation / "desired.json"))
-        if guards:
+        graph = load(generation / "desired.json")
+        guards = guard_mutations(graph)
+        endpoints = wg_nodes(graph)
+        if guards or endpoints:
             client = json.loads(command([generation / "splicore", "client", "status", "--config",
                                          generation / "bootstrap.yaml"], "HEALTH").stdout)
             require(client.get("health") == "healthy" and client["state"]["enabled"],
                     "HEALTH", "native local guard runtime is not healthy")
             expected_guards = [m["local_inbound"] for m in guards if m["resource"] == "local-inbound"]
             actual = client["state"]["local_inbounds"]
-            require(len(actual) == len(expected_guards) and all(
+            for node in endpoints:
+                status = wg_call(generation, "status", node["id"])
+                running = node["enabled"] and any(p["enabled"] for p in wg_peers(node))
+                require(wg_matches(node, status) and (status.get("state") == "ACTIVE") == running,
+                        "HEALTH", "WireGuard state differs from private configuration")
+                spec = wg_ingress(node)["local_inbound"]
+                require(any(all(row.get(k) == spec[k] for k in ("id", "kind", "endpoint_tag", "selected_outbound"))
+                            for row in actual), "HEALTH", "WireGuard ingress missing")
+            require(len(actual) == len(expected_guards) + len(endpoints) and all(
                 any(a["id"] == e["id"] and a["listen"] == e["listen"] and a.get("tunnel") == e["tunnel"]
                     and a.get("sniffing") == e["sniffing"] for a in actual) for e in expected_guards)
-                and client["state"]["network"]["route"]["rules"] == guards[-1]["network"]["route"]["rules"],
+                and (not guards or client["state"]["network"]["route"]["rules"] == guards[-1]["network"]["route"]["rules"]),
                 "HEALTH", "native local guard or routing differs from desired intent")
-        return {"inbound_count": len(items), "health": "healthy", "local_tunnel_guards": len(guards) - 1 if guards else 0,
+        return {"inbound_count": len(items), "wireguard_count": len(endpoints), "health": "healthy", "local_tunnel_guards": len(guards) - 1 if guards else 0,
                 "traffic_qualification": "PENDING"}
 
     def checkpoint(self, tx, phase):
@@ -3156,6 +3648,7 @@ class Runtime:
                 time.sleep(0.1)
 
     def recover(self):
+        wg_recover(self, self.target(self.current))
         if not self.transaction.exists():
             return {"recovery": "not-needed"}
         tx = load(self.transaction)
@@ -3167,7 +3660,7 @@ class Runtime:
         return {"recovery": load(self.transaction)["phase"]}
 
     def deploy(self, desired, artifacts=None, proxy="", force=False, probe=False, key_material=None, expected_generation=None,
-               new_encryption_nodes=(), recheck_listener_ids=(), restore_db=None, acknowledge=False):
+               new_encryption_nodes=(), recheck_listener_ids=(), restore_db=None, acknowledge=False, expected_wg=None):
         install_arch()
         self.refuse_legacy()
         self.safe()
@@ -3189,6 +3682,11 @@ class Runtime:
             require(expected_generation is None or expected_generation == (old.name if old else ""),
                     "STATE_CHANGED", "runtime changed since request was collected; retry with current state")
             before = load(old / "desired.json") if old else empty()
+            # Hot peer edits leave the generation ID unchanged. Reject a stale
+            # graph collected before a concurrent rotation, removal or disable.
+            if old and restore_db is None and key_material is None:
+                require(wg_nodes(before) == (wg_nodes(desired) if expected_wg is None else expected_wg),
+                        "STATE_CHANGED", "WireGuard configuration changed, reload before applying")
             self.check_external_ports(desired, before, recheck_listener_ids)
             self.port_preflight(desired, old)
             old_ids = {node["id"] for node in before["nodes"]}
@@ -3455,7 +3953,7 @@ def main(argv=None):
             if args.action == "doctor":
                 runtime.verify_installed_binary(current)
                 result.update(runtime.health(current))
-    if args.action == "protocol" and args.operation == "export" and isinstance(result, str):
+    if args.action == "protocol" and (args.operation == "export" or args.protocol == "wireguard") and isinstance(result, str):
         print(result.rstrip("\n"))
     else:
         print(json.dumps(result, indent=2))
@@ -3705,8 +4203,8 @@ NOBRAND_CLIENT_OUTPUT_PY
 set -euo pipefail
 umask 077
 
-SCRIPT_VERSION="4.5.0"
-SPLICORE_VERSION="v0.6.9"
+SCRIPT_VERSION="4.6.0"
+SPLICORE_VERSION="v0.7.1"
 SCRIPT_AUTHOR="ike"
 SCRIPT_NAME="NoBrand-OneClick"
 SCRIPT_REPO="ike-sh/NoBrand-OneClick"
@@ -3895,6 +4393,7 @@ SOCKS5_UDP_PORT_RANGE=""
 SS2022_METHOD=""
 SS2022_KEY=""
 SS2022_UDP=""
+WG_PEER="" WG_MTU="" WG_SUBNET="" WG_POLICY="" WG_NEW_NAME="" WG_DNS=""
 NOBRAND_BACKUP_ACTION=""
 NOBRAND_BACKUP_PATH=""
 SNELL_ACTION=""
@@ -4022,11 +4521,14 @@ usage() {
   cat <<EOF
 NoBrand-OneClick ${SCRIPT_VERSION} / Splicore ${SPLICORE_VERSION}
 用法 / Usage: nobrand <protocol> <action> [options]
-协议 / Protocols: mieru, snell, hy2, tuic, vless-reality, vless-sudoku, socks5, ss2022, ssh, forward
+协议 / Protocols: mieru, snell, hy2, tuic, vless-reality, vless-sudoku, socks5, ss2022, wg, ssh, forward
 Actions: install, show, status, doctor, start, stop, restart, uninstall
-Fresh install: --port PORT --advertise-host HOST -y
+Fresh install: [--port PORT] --advertise-host HOST -y
 Mieru: --protocol TCP|UDP|BOTH --user NAME --password VALUE --mtu 1400
 Mieru / SOCKS5: set-port --name NAME --port PORT
+WireGuard: wg install [--name NAME] [--peer DEVICE] [--subnet CIDR] [--port PORT]
+  wg peer add|list|rename|enable|disable|rotate|remove|policy --name NAME [--peer DEVICE]
+  wg export --name NAME --peer DEVICE [--format conf|qr|mihomo|sing-box|surge]
 SS2022: --method METHOD --udp on|off [--key BASE64]; export --name NAME --format json|uri|mihomo|sing-box
 Snell: --version 4|5|6; QUIC Proxy Mode is unsupported.
 REALITY: --target COVER_HOST --target-port 443; native Vision and Local Tunnel Guard.
@@ -4264,6 +4766,66 @@ parse_nobrand_native_args() {
   esac
   ACTION="nobrand-$protocol"
   [ "$protocol" != mieru ] || ACTION="nobrand-mieru-set-port"
+  NOBRAND_ARGS_HANDLED=1
+}
+
+# Managed WireGuard shares the native daemon, lifecycle lock and port registry.
+parse_nobrand_wg_args() {
+  local op="${1:-menu}" rc
+  [ "$#" -eq 0 ] || shift
+  if [ "$op" = peer ]; then
+    op="peer-${1:-list}"
+    [ "$#" -eq 0 ] || shift
+  fi
+  case "$op" in
+    help|-h|--help) ACTION=nobrand-help; NOBRAND_ARGS_HANDLED=1; return 0 ;;
+    menu|install|status|doctor|start|stop|remove|set-port|set-endpoint|set-mtu|export|peer-list|peer-add|peer-enable|peer-disable|peer-remove|peer-rotate|peer-rename|peer-policy) ;;
+    show) op=status ;;
+    *) die "未知 WireGuard 操作: $op"; return 1 ;;
+  esac
+  NOBRAND_NATIVE_SELECTOR="" NOBRAND_SPLICORE_EXPORT_FORMAT=""
+  WG_PEER="" WG_MTU="" WG_SUBNET="" WG_POLICY="" WG_NEW_NAME="" WG_DNS=""
+  while [ "$#" -gt 0 ]; do
+    case "$op:$1" in
+      menu:*) die 'wg menu 不接受参数'; return 1 ;;
+      *:--name|install:--peer|peer-*:--peer|export:--peer|install:--subnet|install:--dns|install:--mtu|set-mtu:--mtu|\
+      peer-rename:--new-name|install:--policy|peer-policy:--policy|peer-add:--policy|export:--format)
+        [ -n "${2:-}" ] && [[ "$2" != --* ]] || { die "$1 缺少参数"; return 1; }
+        case "$1" in
+          --name) NOBRAND_NATIVE_SELECTOR="$2" ;;
+          --peer) WG_PEER="$2" ;;
+          --subnet) WG_SUBNET="$2" ;;
+          --mtu) WG_MTU="$2" ;;
+          --dns) WG_DNS="$2" ;;
+          --new-name) WG_NEW_NAME="$2" ;;
+          --policy) case "$2" in public|lan) WG_POLICY="$2" ;; *) die '--policy public|lan'; return 1 ;; esac ;;
+          --format) case "$2" in conf|mihomo|sing-box|surge|qr) NOBRAND_SPLICORE_EXPORT_FORMAT="$2" ;; *) die '不支持的 WireGuard 配置格式'; return 1 ;; esac ;;
+        esac
+        shift 2 ;;
+      install:--port|set-port:--port|install:--ingress-profile|install:--advertise-*|set-endpoint:--advertise-host|\
+      set-endpoint:--advertise-port|install:--dry-run|*:--yes|*:-y)
+        rc=0; parse_nobrand_common_option "$1" "${2:-}" || rc=$?
+        case "$rc" in 0) shift ;; 2) shift 2 ;; *) die "未知 WireGuard 参数: $1"; return 1 ;; esac ;;
+      *) die "未知 WireGuard 参数: $1"; return 1 ;;
+    esac
+  done
+  case "$op" in
+    menu|install|status|doctor) ;;
+    *) [ -n "$NOBRAND_NATIVE_SELECTOR" ] || { die '请指定 --name 节点名'; return 1; } ;;
+  esac
+  case "$op" in
+    peer-list) ;;
+    export|peer-*) [ -n "$WG_PEER" ] || { die '请指定 --peer 设备名或 ID'; return 1; } ;;
+  esac
+  case "$op" in
+    set-port) [ -n "$PORT" ] || { die '请指定 --port'; return 1; } ;;
+    set-endpoint) [ -n "$ADVERTISE_HOST" ] || { die '请指定 --advertise-host'; return 1; } ;;
+    set-mtu) [ -n "$WG_MTU" ] || { die '请指定 --mtu'; return 1; } ;;
+    peer-rename) [ -n "$WG_NEW_NAME" ] || { die '请指定 --new-name'; return 1; } ;;
+    peer-policy) [ -n "$WG_POLICY" ] || { die '请指定 --policy'; return 1; } ;;
+  esac
+  NOBRAND_NATIVE_ACTION="$op"
+  ACTION=nobrand-wg
   NOBRAND_ARGS_HANDLED=1
 }
 
@@ -4790,6 +5352,10 @@ detect_nobrand_entry() {
       shift
       parse_nobrand_snell_args "$@"
       ;;
+    wg|wireguard)
+      shift
+      parse_nobrand_wg_args "$@"
+      ;;
     ss2022)
       shift
       parse_nobrand_ss2022_args "$@"
@@ -4856,8 +5422,9 @@ detect_nobrand_entry() {
         case "$1" in
           --protocol)
             NOBRAND_PROTOCOL_FILTER="${2:-}"
+            if [ "$NOBRAND_PROTOCOL_FILTER" = wg ]; then NOBRAND_PROTOCOL_FILTER=wireguard; fi
             [ -n "$NOBRAND_PROTOCOL_FILTER" ] \
-              || die "--protocol 需要 mieru、snell、hy2、tuic、vless-reality、vless-sudoku、socks5、ss2022、ssh 或 forward"
+              || die "--protocol 需要 mieru、snell、hy2、tuic、vless-reality、vless-sudoku、socks5、ss2022、wg、ssh 或 forward"
             shift 2
             ;;
           *) die "未知 nodes 参数: $1" ;;
@@ -6867,39 +7434,21 @@ nb_port_available_for_profile() {
 }
 
 nb_select_available_port() {
-  local transport profile_id="${2:-$NOBRAND_LEGACY_INGRESS_PROFILE_ID}" bounds lo hi selected attempt random_value rc=0
+  local transport profile_id="${2:-$NOBRAND_LEGACY_INGRESS_PROFILE_ID}" bounds lo hi last
   case "$1" in BOTH|TCP+UDP) transport="$1" ;; *) transport="$(nb_normalize_transport "$1")" || return 1 ;; esac
-  bounds="$(nb_ingress_profile_auto_range "$profile_id" 2>/dev/null)" || rc=$?
-  if [ "$rc" -eq 0 ] && [ -n "$bounds" ]; then
-    lo="${bounds%%|*}"
-    hi="${bounds#*|}"
-    if selected="$(nb_scan_port_span "$lo" "$hi" nb_port_available_for_profile "$transport" "$profile_id")"; then
-      printf '%s' "$selected"
-      return 0
-    fi
+  if ! bounds="$(nb_ingress_profile_auto_range "$profile_id" 2>/dev/null)" || [ -z "$bounds" ]; then
+    printf '%s\n' '没有可用的自动端口段，请指定 --port 或配置入口端口段。 / No automatic port range. Specify --port or configure an ingress range.' >&2
+    return 1
   fi
-  # Explicit profiles fail closed. manual-only has no pool, while exhausted
-  # derived/custom ranges never silently escape into an unrelated random port.
-  [ "$profile_id" = "$NOBRAND_LEGACY_INGRESS_PROFILE_ID" ] || return 1
-  attempt=0
-  while [ "$attempt" -lt 512 ]; do
-    if command -v openssl >/dev/null 2>&1; then
-      random_value="$(openssl rand -hex 2 2>/dev/null || true)"
-      if [[ "$random_value" =~ ^[0-9a-fA-F]{4}$ ]]; then
-        selected=$((1025 + 16#$random_value % (65535 - 1025 + 1)))
-      else
-        selected=$((1025 + RANDOM % (65535 - 1025 + 1)))
-      fi
-    else
-      selected=$((1025 + RANDOM % (65535 - 1025 + 1)))
-    fi
-    if nb_port_available_for_transport "$selected" "$transport"; then
-      printf '%s' "$selected"
-      return 0
-    fi
-    attempt=$((attempt + 1))
-  done
-  return 1
+  lo="${bounds%%|*}"
+  hi="${bounds#*|}"
+  last="$hi"
+  # BOTH consumes two consecutive numbers. TCP+UDP shares one number.
+  if [ "$transport" = BOTH ]; then last=$((hi - 1)); fi
+  if ! nb_scan_port_span "$lo" "$last" nb_port_available_for_profile "$transport" "$profile_id"; then
+    printf '自动端口段 %s-%s 没有可用的 %s 端口，请手动指定 --port。 / No free port in range.\n' "$lo" "$hi" "$transport" >&2
+    return 1
+  fi
 }
 
 nb_warn_if_outside_recommended_range() {
@@ -8034,6 +8583,7 @@ nb_ingress_show() {
 
 nb_ingress_owner_capability() {
   case "$1" in
+    wireguard:*) printf wildcard ;;
     splicore:*|splicore-aux:*|ss2022:*|snell:*|socks5:*|mieru:*|tuic:*|hysteria2:*|vless-reality:*|vless-sudoku:*) printf native-bind ;;
     forward:*)
       if [ "$(nb_owner_ingress_method "$1" 2>/dev/null || true)" = address-match ]; then
@@ -8057,7 +8607,14 @@ nb_ingress_apply_owner() {
       local profile_id
       profile_id="$(nb_owner_ingress_profile_id "$owner")" || return 1
       nb_prepare_ingress_deployment "$profile_id" native-bind || return 1
-      NOBRAND_SPLICORE_LISTEN="$INGRESS_LISTEN_HOST" nb_splicore_call protocol --protocol "$(jq -r --arg id "${owner#splicore:}" '.nodes[]|select(.id==$id)|.protocol' "${NOBRAND_STATE_DIR}/splicore/current/desired.json")" --operation set-listen --selector "${owner#splicore:}"
+      local protocol
+      protocol="$(jq -er --arg id "${owner#splicore:}" '.nodes[]|select(.id==$id)|.protocol' "${NOBRAND_STATE_DIR}/splicore/current/desired.json")" || return 1
+      if [ "$protocol" = wireguard ]; then
+        [ "$INGRESS_ENFORCEMENT_RESOLVED" = permissive ] && return 0
+        warn 'WireGuard 仅支持通配 UDP 监听，无法应用 strict 入口限制。'
+        return 1
+      fi
+      NOBRAND_SPLICORE_LISTEN="$INGRESS_LISTEN_HOST" nb_splicore_call protocol --protocol "$protocol" --operation set-listen --selector "${owner#splicore:}"
       ;;
     forward:*) forward_apply_ingress_enforcement "${owner#forward:}" ;;
     ssh-tunnel:*) return 0 ;;
@@ -8609,6 +9166,22 @@ NoBrand-OneClick ${SCRIPT_VERSION} — Multi-Ingress / Mieru / Snell v4 / v5 / v
   nobrand snell set-endpoint --name NAME
       [--advertise-host HOST --advertise-port PORT | --advertise-auto]
 
+  nobrand wg                        打开 WireGuard 设备管理菜单
+  nobrand wg install [--name NAME] [--peer DEVICE] [--port PORT] [--ingress-profile PROFILE]
+      [--subnet 10.66.0.0/24] [--mtu 1420] [--dns 1.1.1.1] [--policy public|lan]
+      [--advertise-host HOST --advertise-port PORT | --advertise-auto] [-y]
+  nobrand wg status|doctor [--name NAME]
+  nobrand wg start|stop|remove --name NAME
+  nobrand wg set-port --name NAME --port PORT
+  nobrand wg set-mtu --name NAME --mtu MTU
+  nobrand wg set-endpoint --name NAME --advertise-host HOST [--advertise-port PORT]
+  nobrand wg peer list --name NAME
+  nobrand wg peer add|enable|disable|rotate|remove --name NAME --peer DEVICE
+  nobrand wg peer rename --name NAME --peer DEVICE --new-name NAME
+  nobrand wg peer policy --name NAME --peer DEVICE --policy public|lan
+  nobrand wg export --name NAME --peer DEVICE [--format conf|qr|mihomo|sing-box|surge]
+      新装、添加和轮换时显示含密钥的客户端配置，请妥善保存。默认仅允许访问公网。
+
   nobrand ss2022                    打开 Shadowsocks 2022 菜单
   nobrand ss2022 install --name NAME [--port PORT] [--ingress-profile PROFILE]
       [--method 2022-blake3-aes-128-gcm|2022-blake3-aes-256-gcm|2022-blake3-chacha20-poly1305]
@@ -8811,7 +9384,7 @@ nb_all_node_rows() {
     vless-sudoku|sudoku|vless) return 0 ;;
     ssh|ssh-tunnel) ssh_tunnel_node_rows ;;
     forward|port-forward) forward_node_rows ;;
-    mieru|snell|socks5|ss2022|hy2|hysteria2|tuic|vless-reality|reality) return 0 ;;
+    mieru|snell|socks5|ss2022|wireguard|wg|hy2|hysteria2|tuic|vless-reality|reality) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -8819,7 +9392,7 @@ nb_all_node_rows() {
 # The port registry uses protocol:id; ingress references use splicore:id.
 # Read only public listener metadata. Never print a document or a credential.
 nb_is_native_owner() {
-  case "${1%%:*}" in splicore|splicore-aux|snell|ss2022|socks5|mieru|tuic|hysteria2|vless-reality|vless-sudoku) ;;
+  case "${1%%:*}" in splicore|splicore-aux|snell|ss2022|wireguard|socks5|mieru|tuic|hysteria2|vless-reality|vless-sudoku) ;;
     *) return 1 ;; esac
   [ -f "${NOBRAND_STATE_DIR}/splicore/current/desired.json" ]
 }
@@ -8920,7 +9493,7 @@ nb_node_detail_rows() {
   while IFS='|' read -r owner transport port advertise_host advertise_port; do
     [ -n "$owner" ] || continue
     case "$filter:$owner" in
-      :*|all:*|mieru:mieru:*|snell:snell:*|ss2022:ss2022:*|socks5:socks5:*|hy2:hy2:*|hysteria2:hy2:*|tuic:tuic:*|vless-reality:vless-reality:*|reality:vless-reality:*|vless-sudoku:vless-sudoku:*|sudoku:vless-sudoku:*|vless:vless-*|forward:forward:*|port-forward:forward:*) ;;
+      :*|all:*|wg:wireguard:*|wireguard:wireguard:*|mieru:mieru:*|snell:snell:*|ss2022:ss2022:*|socks5:socks5:*|hy2:hy2:*|hysteria2:hy2:*|tuic:tuic:*|vless-reality:vless-reality:*|reality:vless-reality:*|vless-sudoku:vless-sudoku:*|sudoku:vless-sudoku:*|vless:vless-*|forward:forward:*|port-forward:forward:*) ;;
       *) continue ;;
     esac
     profile_id="$(nb_owner_ingress_profile_id "$owner")"
@@ -10342,6 +10915,7 @@ nb_splicore_call() (
   export USER_QUOTA_MB USER_EXPIRE USER_BANDWIDTH_MBPS USER_PACKAGE
   export PROFILE PROFILE_CLI MTU_CLI MULTIPLEXING_CLI HANDSHAKE_CLI TRAFFIC_CLI LOW_ENTROPY_CLI
   export PROTOCOL_CLI PORT_CLI PASSWORD_CLI ADVERTISE_CLI
+  export WG_PEER WG_MTU WG_SUBNET WG_POLICY WG_NEW_NAME WG_DNS
   export SS2022_METHOD SS2022_KEY SS2022_UDP
   export SNELL_VERSION SNELL_PSK SNELL_QUIC_PROXY TUIC_SNI TUIC_USER HY2_SNI SCRIPT_VERSION
   export SNELL_PSK_PROFILE SNELL_PSK_LENGTH
@@ -10571,6 +11145,9 @@ nb_splicore_protocol() {
     if [ "${DRY_RUN:-0}" -ne 1 ]; then
       nb_prepare_ingress_request || return 1
       nb_prepare_ingress_deployment "$INGRESS_PROFILE_ID" native-bind || return 1
+      if [ "$protocol" = wireguard ] && [ "${INGRESS_ENFORCEMENT_RESOLVED:-}" = strict ]; then
+        die 'Splicore WireGuard 仅支持通配 UDP 监听，无法保证 strict 入口限制。'; return 1
+      fi
       NOBRAND_SPLICORE_INGRESS_ID="$INGRESS_PROFILE_ID"
       NOBRAND_SPLICORE_LISTEN="$INGRESS_LISTEN_HOST"
       if [ "$protocol" = socks5 ]; then
@@ -10600,18 +11177,18 @@ nb_splicore_protocol() {
       if [ "$protocol" = ss2022 ]; then
         nb_ss2022_prompt_options || return 1
       fi
-      if [[ "$protocol" = mieru || "$protocol" = socks5 || "$protocol" = ss2022 || "$protocol" = snell ]] && [ -z "${PORT:-}" ]; then
+      if [[ "$protocol" = mieru || "$protocol" = socks5 || "$protocol" = ss2022 || "$protocol" = snell || "$protocol" = wireguard ]] && [ -z "${PORT:-}" ]; then
         read_tty PORT "$(t '服务端真实监听端口（回车自动分配）：' 'Server listen port (Enter to allocate): ')" || return 1
       fi
     fi
     transport=TCP
-    case "$protocol" in tuic|hysteria2) transport=UDP ;; mieru) transport="${PROTOCOL:-TCP}" ;; esac
+    case "$protocol" in tuic|hysteria2|wireguard) transport=UDP ;; mieru) transport="${PROTOCOL:-TCP}" ;; esac
     transport="${transport^^}"
     local allocation="$transport"
     if { [ "$protocol" = ss2022 ] && [ "${SS2022_UDP:-on}" = on ]; } || { [ "$protocol" = snell ] && [ "$SNELL_VERSION" = 5 ]; }; then
       allocation=TCP+UDP
     fi
-    if [ -z "${PORT:-}" ] && { [ "${DRY_RUN:-0}" -ne 1 ] || [ "$protocol" = ss2022 ]; }; then
+    if [ -z "${PORT:-}" ]; then
       if [ "${DRY_RUN:-0}" -eq 1 ]; then nb_prepare_ingress_request || return 1; fi
       PORT="$(nb_select_available_port "$allocation" "$INGRESS_PROFILE_ID")" || return 1
     fi
@@ -10712,7 +11289,7 @@ nb_splicore_protocol() {
   output="$(nb_splicore_call protocol --protocol "$protocol" --operation "$operation" \
     --selector "$selector" "${runtime_options[@]}")" || return $?
   case "$operation:$protocol" in
-    *:ss2022|export:snell|install:socks5|export:socks5|export:vless-sudoku|subscription:vless-sudoku) ;;
+    *:wireguard|*:ss2022|export:snell|install:socks5|export:socks5|export:vless-sudoku|subscription:vless-sudoku) ;;
     show:*|client-config:*|export:*|user-show:*) human_output=1 ;;
     install:*|reconfigure:vless-sudoku|user-add:mieru)
       if [ "${DRY_RUN:-0}" -ne 1 ]; then human_output=1; fi
@@ -10798,6 +11375,10 @@ nb_splicore_route_main() {
   case "${ACTION:-}" in
     nobrand-runtime) nb_splicore_call "${NOBRAND_RUNTIME_ARGS[@]}" ;;
     nobrand-mieru-set-port) nb_splicore_protocol mieru set-port "$NOBRAND_NATIVE_SELECTOR" ;;
+    nobrand-wg)
+      if [ "$NOBRAND_NATIVE_ACTION" = menu ]; then wireguard_menu_loop; return $?; fi
+      nb_wg_run "$NOBRAND_NATIVE_ACTION" "$NOBRAND_NATIVE_SELECTOR"
+      ;;
     nobrand-ss2022)
       [ "$NOBRAND_NATIVE_ACTION" != menu ] || { NOBRAND_SPLICORE_HANDLED=0; return 0; }
       nb_splicore_protocol ss2022 "$NOBRAND_NATIVE_ACTION" "$NOBRAND_NATIVE_SELECTOR"
@@ -10841,6 +11422,99 @@ nb_splicore_route_main() {
       ;;
     *) NOBRAND_SPLICORE_HANDLED=0 ;;
   esac
+}
+
+# Managed WireGuard shares the native daemon, lifecycle lock and port registry.
+nb_wg_run() {
+  local op="$1" selector="${2:-}" response
+  case "$op" in
+    remove|peer-remove|peer-rotate)
+      if [ "${YES:-0}" != 1 ]; then
+        confirm "确认执行 $op？节点 $selector，设备 ${WG_PEER:-全部} [y/N] " \
+          "Confirm $op for $selector / ${WG_PEER:-all peers}? [y/N] " n || return 1
+      fi ;;
+  esac
+  if [ "$op" = export ] && [ "$NOBRAND_SPLICORE_EXPORT_FORMAT" = qr ]; then
+    command -v qrencode >/dev/null || { die '二维码需要 qrencode，可改用 --format conf'; return 1; }
+    response="$(nb_splicore_protocol wireguard "$op" "$selector")" || return 1
+    printf '%s\n' "$response" | qrencode -t ANSIUTF8
+    return
+  fi
+  nb_splicore_protocol wireguard "$op" "$selector"
+}
+
+nb_wg_pick_peer() {
+  local selector="$1" peers choice selected
+  peers="$(nb_splicore_call protocol --protocol wireguard --operation peer-list --selector "$selector" | jq -ce '.nodes[0].peers')" || return 1
+  [ "$(jq length <<<"$peers")" -gt 0 ] || { warn '尚无 Peer，请先添加设备。'; return 1; }
+  jq -r 'to_entries[] | "  \(.key+1)) \(.value.name)  \(.value.address)  \(if .value.enabled then "启用" else "禁用" end)  \(.value.last_handshake // "-")"' <<<"$peers"
+  while true; do
+    read_tty choice '设备编号、名称或 ID（0 返回）: ' literal || return 1
+    [ "$choice" != 0 ] || return 1
+    selected="$(jq -r --arg v "$choice" 'first(to_entries[]|select((.key+1|tostring)==$v)|.value.id) // first(.[]|select(.id==$v or .name==$v)|.id) // empty' <<<"$peers")"
+    if [ -n "$selected" ]; then WG_PEER="$selected"; return 0; fi
+    warn '无效设备，请重新选择。'
+  done
+}
+
+nb_wg_menu_action() {
+  local choice="$1" op selector="" format
+  local PORT="" PORT_CLI=0 ADVERTISE_HOST="" ADVERTISE_PORT="" ADVERTISE_CLI=0 ADVERTISE_AUTO_REQUESTED=0 YES=0 DRY_RUN=0
+  local WG_PEER="" WG_MTU="" WG_SUBNET="" WG_POLICY="" WG_NEW_NAME="" WG_DNS="" NOBRAND_SPLICORE_EXPORT_FORMAT=""
+  local INGRESS_PROFILE="" INGRESS_PROFILE_ID="" INGRESS_PROFILE_CLI=0
+  case "$choice" in
+    1)
+      read_tty selector '节点名 [wg-1]: ' literal || return 1
+      read_tty WG_PEER '首个设备名称 [peer-1]: ' literal || return 1
+      read_tty WG_SUBNET '隧道网段 [自动选择 10.66.x.0/24]: ' || return 1
+      read_tty WG_MTU 'MTU [1420]: ' || return 1
+      nb_wg_run install "${selector:-wg-1}"; return $? ;;
+    2) nb_wg_run status; return $? ;;
+    3) op=peer-add ;; 4) op="export" ;; 5) op=peer-enable ;; 6) op=peer-disable ;;
+    7) op=peer-rotate ;; 8) op=peer-rename ;; 9) op=peer-policy ;; 10) op=peer-remove ;;
+    11) op=set-port ;; 12) op=set-endpoint ;; 13) op=set-mtu ;; 14) op=start ;;
+    15) op=stop ;; 16) op=doctor ;; 17) op=remove ;; *) warn '无效选择'; return 1 ;;
+  esac
+  nb_splicore_menu_select wireguard || return 1
+  selector="$NOBRAND_MENU_SELECTION_ID"
+  case "$op" in
+    peer-add) read_tty WG_PEER '新设备名称: ' literal || return 1 ;;
+    peer-*|export) nb_wg_pick_peer "$selector" || return 1 ;;
+  esac
+  case "$op" in
+    export)
+      read_tty format '1) WireGuard  2) 二维码  3) Mihomo  4) sing-box  5) Surge [1]: ' || return 1
+      case "${format:-1}" in 1) NOBRAND_SPLICORE_EXPORT_FORMAT=conf ;; 2) NOBRAND_SPLICORE_EXPORT_FORMAT=qr ;;
+        3) NOBRAND_SPLICORE_EXPORT_FORMAT=mihomo ;; 4) NOBRAND_SPLICORE_EXPORT_FORMAT=sing-box ;;
+        5) NOBRAND_SPLICORE_EXPORT_FORMAT=surge ;; *) return 1 ;; esac ;;
+    peer-rename) read_tty WG_NEW_NAME '新设备名称: ' literal || return 1 ;;
+    peer-policy) read_tty WG_POLICY 'public 仅公网 / lan 允许访问内网（仍禁止本机）[public]: ' || return 1
+      WG_POLICY="${WG_POLICY:-public}" ;;
+    set-port) read_tty PORT 'UDP 监听端口: ' || return 1 ;;
+    set-endpoint) read_tty ADVERTISE_HOST '展示地址: ' || return 1
+      read_tty ADVERTISE_PORT '展示端口（留空跟随监听端口）: ' || return 1; ADVERTISE_CLI=1 ;;
+    set-mtu) read_tty WG_MTU '新 MTU（会中断此节点的连接）: ' || return 1 ;;
+  esac
+  nb_wg_run "$op" "$selector"
+}
+
+wireguard_menu_loop() {
+  local choice
+  while true; do
+    msg '========== WireGuard =========='
+    t '  1) 新建节点及首个设备    2) 节点、握手及流量' '  1) Install with first peer   2) Status and traffic'
+    t '  3) 添加设备              4) 导出配置 / 二维码' '  3) Add peer                 4) Export / QR'
+    t '  5) 启用设备              6) 禁用设备' '  5) Enable peer              6) Disable peer'
+    t '  7) 轮换设备密钥          8) 修改设备名称' '  7) Rotate peer keys         8) Rename peer'
+    t '  9) 设备访问策略         10) 删除设备' '  9) Peer policy             10) Remove peer'
+    t ' 11) 修改监听端口         12) 修改展示地址' ' 11) Change UDP port         12) Change endpoint'
+    t ' 13) 修改 MTU             14) 启动节点' ' 13) Change MTU              14) Start node'
+    t ' 15) 停止节点             16) 诊断' ' 15) Stop node               16) Doctor'
+    t ' 17) 删除节点              0) 返回' ' 17) Delete node              0) Back'
+    read_tty choice "$(t '请选择 [0-17]: ' 'Choose [0-17]: ')" || return 0
+    [ "$choice" != 0 ] || return 0
+    nobrand_menu_run nb_wg_menu_action "$choice"
+  done
 }
 
 # Native architecture: ordinary protocols use src/19-splicore.sh.
@@ -14623,7 +15297,7 @@ forward_realm_address() {
 }
 
 forward_generate_realm_config() {
-  local state="$1" output="$2" tmp dns_json mode dns_protocol nameservers
+  local state="$1" output="$2" tmp dns_json mode dns_protocol nameservers purpose="${3:-deploy}"
   local rule_id protocol listen_host listen_port target_host target_port options
   local no_tcp use_udp through interface listen_interface listen_transport remote_transport
   local tcp_timeout udp_timeout proxy_send proxy_accept proxy_version proxy_accept_timeout
@@ -14653,11 +15327,14 @@ forward_generate_realm_config() {
         udp) no_tcp=true; use_udp=true ;;
         both) no_tcp=false; use_udp=true ;;
       esac
+      # Candidate validation must never expose a second public listener.
+      if [ "$purpose" = probe ]; then listen_host=127.0.0.1; fi
       endpoint="$(forward_realm_address "$listen_host" "$listen_port")"
       target="$(forward_realm_address "$target_host" "$target_port")"
       through="$(jq -r '.through' <<<"$options")"
       interface="$(jq -r '.interface' <<<"$options")"
       listen_interface="$(jq -r '.listen_interface' <<<"$options")"
+      if [ "$purpose" = probe ]; then listen_interface=""; fi
       listen_transport="$(jq -r '.listen_transport' <<<"$options")"
       remote_transport="$(jq -r '.remote_transport' <<<"$options")"
       tcp_timeout="$(jq -r '.tcp_timeout' <<<"$options")"
@@ -15341,7 +16018,7 @@ forward_generate_realm_probe_config() {
       || { rm -f "$probe_state" "${probe_state}.next"; return 1; }
   done < <(jq -r '.rules|sort_by(.rule_id)[]|select(.enabled and .backend=="realm")|
     [.rule_id,.protocol]|@tsv' "$state")
-  forward_generate_realm_config "$probe_state" "$output"
+  forward_generate_realm_config "$probe_state" "$output" probe
   local rc=$?
   rm -f "$probe_state" "${probe_state}.next"
   return "$rc"
@@ -18722,8 +19399,9 @@ nobrand_menu_loop() {
     t ' 16) 性能 / BBR / FQ' ' 16) Performance / BBR / FQ'
     t ' 17) 帮助 / CLI' ' 17) Help / CLI'
     t ' 18) 卸载 NoBrand-OneClick' ' 18) Uninstall NoBrand-OneClick'
+    t ' 19) WireGuard 节点与设备' ' 19) WireGuard nodes and peers'
     t '  0) 退出' '  0) Exit'
-    read_tty choice "$(t '请选择 [0-18]: ' 'Choose [0-18]: ')" || return 0
+    read_tty choice "$(t '请选择 [0-19]: ' 'Choose [0-19]: ')" || return 0
     case "$choice" in
       1) menu_loop ;;
       2) snell_menu_loop ;;
@@ -18742,6 +19420,7 @@ nobrand_menu_loop() {
       15) nobrand_backup_menu_loop ;;
       16) nobrand_menu_run do_perf; menu_pause ;;
       17) nobrand_usage; menu_pause ;;
+      19) wireguard_menu_loop ;;
       18)
         YES=0
         set +e
@@ -18979,7 +19658,7 @@ nobrand_action_opens_interactive_menu() {
   case "${ACTION:-}" in
     menu|nobrand-mieru-menu|user-manage) return 0 ;;
     nobrand-snell) [ "${SNELL_ACTION:-menu}" = menu ] ;;
-    nobrand-socks5|nobrand-ss2022) [ "${NOBRAND_NATIVE_ACTION:-menu}" = menu ] ;;
+    nobrand-socks5|nobrand-ss2022|nobrand-wg) [ "${NOBRAND_NATIVE_ACTION:-menu}" = menu ] ;;
     nobrand-hy2) [ "${HY2_ACTION:-menu}" = menu ] ;;
     nobrand-vless-sudoku) [ "${VLESS_SUDOKU_ACTION:-menu}" = menu ] ;;
     nobrand-forward) [ "${FORWARD_ACTION:-}" = menu ] ;;
@@ -19014,7 +19693,7 @@ main() {
   # the same lifecycle lock. Route before any legacy repair/download branch.
   if nobrand_ssh_confirmation_pending; then
     case "${ACTION:-}" in
-      nobrand-runtime|nobrand-snell|nobrand-ss2022|nobrand-socks5|nobrand-mieru-set-port|nobrand-tuic|nobrand-hy2|nobrand-vless-reality|nobrand-vless-sudoku|install|upgrade|reconfigure)
+      nobrand-runtime|nobrand-wg|nobrand-snell|nobrand-ss2022|nobrand-socks5|nobrand-mieru-set-port|nobrand-tuic|nobrand-hy2|nobrand-vless-reality|nobrand-vless-sudoku|install|upgrade|reconfigure)
         nobrand_pending_ssh_confirmation_notice
         return 1
         ;;

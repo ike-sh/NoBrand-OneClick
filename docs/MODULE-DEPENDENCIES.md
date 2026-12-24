@@ -8,15 +8,16 @@
 19-splicore: read-only legacy refusal
               ↓
 runtime/splicore.py
-  ├─ splicore-release.json: official v0.6.9 exact pin
+  ├─ splicore-release.json: official v0.7.1 exact pin
   ├─ artifact validation and atomic install
   ├─ native desired → private validation generation
   ├─ one active daemon / splicore-launch.py
+  ├─ 19-wireguard / runtime/wireguard.py: managed endpoints, peers and exports
   ├─ REALITY Local Tunnel Guard and routing
   └─ matching client profiles / native rollback
 ```
 
-Mieru、Snell、HY2、TUIC、REALITY、Sudoku、SOCKS5 和 Shadowsocks 2022 不依赖旧独立 Core 下载器。旧转换、证书导入、服务
+Mieru、Snell、HY2、TUIC、REALITY、Sudoku、SOCKS5、Shadowsocks 2022 和 WireGuard 不依赖旧独立 Core 下载器。旧转换、证书导入、服务
 snapshot/restore、多 Core rollback 已移除。旧文件/服务名只在只读检测边界使用。
 
 ## Shared product layer

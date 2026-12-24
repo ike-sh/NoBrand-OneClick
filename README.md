@@ -1,12 +1,12 @@
 # NoBrand-OneClick
 
-各原生代理协议共享正式版 **Splicore v0.6.9** 运行时。详见 [上游发行页](https://github.com/ike-sh/Splicore/releases/tag/v0.6.9)。
+各原生代理协议共享正式版 **Splicore v0.7.1** 运行时。详见 [上游发行页](https://github.com/ike-sh/Splicore/releases/tag/v0.7.1)。
 
 支持平台：Linux AMD64 (x86_64)
 
-当前版本 [v4.5.0](https://github.com/ike-sh/NoBrand-OneClick/tree/v4.5.0)。可在 [GitHub Releases](https://github.com/ike-sh/NoBrand-OneClick/releases/tag/v4.5.0) 下载安装器和校验文件。更新内容见 [CHANGELOG](CHANGELOG.md)。
+当前版本 [v4.6.0](https://github.com/ike-sh/NoBrand-OneClick/tree/v4.6.0)。可在 [GitHub Releases](https://github.com/ike-sh/NoBrand-OneClick/releases/tag/v4.6.0) 下载安装器和校验文件。更新内容见 [CHANGELOG](CHANGELOG.md)。
 
-新建 VLESS + Sudoku 默认启用原生 VLESS Encryption，支持完整客户端 JSON 和 JSON 订阅输出。
+新增 [WireGuard 设备管理](#wireguard)。所有协议自动分配监听端口时都遵循入口的[端口规则](#自动分配监听端口)。
 
 ## 重要升级说明：v3.x → v4.x
 
@@ -32,6 +32,7 @@
 | VLESS Encryption + FinalMask/Sudoku | Splicore 原生 TCP；新建默认 mlkem768 + random + 1rtt |
 | SOCKS5 | 原生 TCP CONNECT，UDP ASSOCIATE 可选，强制 RFC 1929 用户名密码认证 |
 | Shadowsocks 2022 | 每个节点独立密钥；同端口 TCP + UDP（默认）或仅 TCP，不提供 AEAD 2017 |
+| WireGuard | Splicore 用户态 UDP 节点，每台设备独立 Peer，可单独停用、轮换密钥和导出配置 |
 | SSH Tunnel | 系统 OpenSSH 策略与账号 |
 | Port Forward | Realm / nftables |
 
@@ -39,11 +40,11 @@ Mieru 流量伪装、低熵、配额、到期、tc 限速及独立 Mita 版本�
 
 ## 安装和管理
 
-下载并校验 v4.5.0 安装器，然后启动菜单。
+下载并校验 v4.6.0 安装器，然后启动菜单。
 
 ```bash
-curl -fLO https://raw.githubusercontent.com/ike-sh/NoBrand-OneClick/refs/tags/v4.5.0/install-nobrand.sh &&
-echo 'c208fef6d52cc2e6f83f6b2937a09df6eb14859e200f9872d653f0336089d8f4  install-nobrand.sh' | sha256sum -c - &&
+curl -fLO https://raw.githubusercontent.com/ike-sh/NoBrand-OneClick/refs/tags/v4.6.0/install-nobrand.sh &&
+echo '4cd3dd87af6b37aa522b2c3c62fde4eac3328d392bd5f2adf22e45046cbddef2  install-nobrand.sh' | sha256sum -c - &&
 sudo bash install-nobrand.sh
 ```
 
@@ -51,7 +52,7 @@ sudo bash install-nobrand.sh
 
 Alpine Linux 请先安装 `bash` 与 `curl`，然后以 root 身份执行 `bash install-nobrand.sh`。
 
-以下示例使用 v4.5.0 管理器。
+以下示例使用 v4.6.0 管理器。
 
 ```bash
 # 也可先安装管理命令
@@ -92,6 +93,37 @@ sudo nobrand uninstall
 ### 选择节点
 
 管理多个节点时，输入列表编号即可选择，也可以输入完整节点名或 ID。输入有误或名称重复时可重新选择，输入 `0` 返回。只有一个节点时自动选中。Mieru 的 BOTH 节点只显示一次，修改展示端点时同时更新 TCP 和 UDP 入口。
+
+### 自动分配监听端口
+
+省略监听端口时，Mieru、Snell、Hysteria2、TUIC、两种 VLESS、SOCKS5、SS2022、WireGuard 和端口转发都从当前入口的端口段中选取空闲端口。默认用本机出口 IPv4 的末段乘以 100，再加 1 到 99。例如末段为 `.36` 时，自动分配范围是 `3601–3699`，保留 `3600`。指定自定义端口段时以该段为准。
+
+- Mieru BOTH 使用连续的两个端口，TCP 和 UDP 都必须落在段内。上例中 TCP 最大为 3698，UDP 为 3699。
+- Snell v5、启用 UDP 的 SS2022 和双协议端口转发使用同一端口号，同时检查 TCP 和 UDP。
+- 无法计算范围、入口只允许手动指定或端口段已满时，自动分配会停止。可以手动指定范围外的空闲端口，仍需避开保留端口和已有监听。代理协议使用 `--port`，端口转发使用 `--listen-port`。
+
+这些规则适用于新分配的服务监听端口。已有节点和客户端展示端口保持原值。SSH Tunnel 复用系统 SSH 服务，SOCKS5 的公网 UDP 中继范围需单独指定。
+
+### WireGuard
+
+在主菜单选择第 19 项，或运行 `sudo nobrand wg`。每个节点只占用一个 UDP 端口。同一节点下每台设备使用独立的隧道地址、密钥对和预共享密钥，请为不同设备分别创建 Peer。
+
+```bash
+# 省略 --port 自动分配。将 entry.example 换为真实公网地址或域名。
+sudo nobrand wg install --name office --peer phone --advertise-host entry.example -y
+sudo nobrand wg peer add --name office --peer laptop
+sudo nobrand wg status --name office
+sudo nobrand wg export --name office --peer phone --format qr
+sudo nobrand wg peer disable --name office --peer laptop
+sudo nobrand wg peer enable --name office --peer laptop
+sudo nobrand wg peer rotate --name office --peer phone
+```
+
+安装、添加设备和轮换密钥时会显示对应设备的配置。轮换后请在该设备上重新导入配置。用 `wg export` 选择 `conf`（默认）、`qr`（需安装 `qrencode`）、`mihomo`、`surge` 或 `sing-box`（放入 `endpoints`）。配置、二维码及备份均含私钥，请妥善保管。状态列表仅显示设备信息、握手和流量等数据。
+
+默认从 `10.66.x.0/24` 选择可用网段，服务端占用首个地址，每个 Peer 分配独立的 `/32`。可用 `--subnet` 指定不冲突的私有 IPv4 网段，前缀长度为 16 到 30。默认 MTU 为 1420，DNS 为 `1.1.1.1`，安装时可用 `--mtu` 和 `--dns` 修改。导出配置接管 IPv4 流量，IPv6 流量不经过此隧道。默认 `--policy public` 仅允许访问公网，使用 `--policy lan` 可访问内网，两种策略均禁止访问服务端本机。
+
+Peer 可独立增删、改名、启停或调整策略，禁用后仍保留地址。增删整个节点会切换共享服务配置，可能短暂中断其他连接。用户态 WireGuard 使用通配地址监听 UDP，不支持要求绑定特定本地地址的 `strict` 入口，选择此类入口时安装会停止。
 
 ### Mieru 真实监听端口
 
@@ -144,11 +176,11 @@ REALITY 目标是一个仅监听回环的原生 guard。guard 只将允许的 co
 
 旧 Xray/Mita 等多内核部署 → 新架构：**不支持自动原地迁移**。新版只读检测并拒绝，不转换或删除旧节点、凭据、服务或防火墙。使用匹配的旧安装器导出、备份并处理旧部署；第三方软件不被接管。
 
-**从 v4.3.0、v4.4.0 或 v4.4.1 升级到 v4.5.0** 时，管理器和内核需要分别更新。已有 Snell 节点保留原 PSK，客户端无需重新配置。
+**从 v4.3.0、v4.4.0、v4.4.1 或 v4.5.0 升级到 v4.6.0** 时，管理器和内核需要分别更新。已有 Snell 节点保留原 PSK，客户端无需重新配置。
 
-1. 先用旧管理器执行 `sudo nobrand backup create /root/nobrand-pre45.tar.gz`，私下保存备份。保留原数据库、配套的提交见证文件、引导配置和 Vault 主密钥。
-2. 按上文下载并校验 v4.5.0 安装器，执行 `sudo bash install-nobrand.sh manager upgrade`。
-3. 执行 `sudo nobrand runtime upgrade`，将 Splicore 从 v0.6.7 升至 v0.6.9。升级期间不要同时修改节点。完成后用 `sudo nobrand runtime status` 核对版本。
+1. 先用旧管理器执行 `sudo nobrand backup create /root/nobrand-pre46.tar.gz`，私下保存备份。保留原数据库、配套的提交见证文件、引导配置和 Vault 主密钥。
+2. 按上文下载并校验 v4.6.0 安装器，执行 `sudo bash install-nobrand.sh manager upgrade`。
+3. 执行 `sudo nobrand runtime upgrade`，将 Splicore 从 v0.6.7 或 v0.6.9 升至 v0.7.1。升级期间不要同时修改节点。完成后用 `sudo nobrand runtime status` 核对版本。
 
 **从 v4.2.0 原生部署升级**时，先按前两步备份并更新管理器。若旧库尚未建立 Commit Witness，管理员核对并明确接受当前数据库内容后，第三步改用 `sudo nobrand runtime upgrade --acknowledge-current-state`。首次基线只在停服后的候选副本上建立，无法证明此前提交的完整性。遇到待提交、损坏或不匹配的见证文件时，请保留现场，不要删除或覆盖文件。
 

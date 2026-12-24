@@ -18,7 +18,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ## Other sources and runtimes
 
-- `ike-sh/Splicore` v0.6.9 is the primary proxy core for native ordinary configurations. Public release artifacts include their own LICENSE/NOTICE/THIRD_PARTY_NOTICES and dependency notices; those upstream terms continue to apply. No Splicore binary or protocol source is vendored here.
+- `ike-sh/Splicore` v0.7.1 is the primary proxy core for native ordinary configurations. Public release artifacts include their own LICENSE/NOTICE/THIRD_PARTY_NOTICES and dependency notices; those upstream terms continue to apply. No Splicore binary or protocol source is vendored here.
 - Hysteria2 behavior derives from GPL-3.0 `ike-sh/Xray-OneClick`, principally `lib/57-hysteria2.sh`.
 - VLESS TCP FinalMask/Sudoku structure derives from GPL-3.0 `ike-sh/Xray-OneClick`, principally `lib/50-vless-enc.sh`; NoBrand retains the FinalMask/Sudoku transport structure but intentionally omits the VLESS Encryption key-generation and secret layer.
 - `enfein/mieru` / `mita` and `XTLS/Xray-core` follow their upstream licenses.

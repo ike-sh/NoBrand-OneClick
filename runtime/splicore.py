@@ -42,6 +42,12 @@ except NameError:
     LAUNCHER = Path(__file__).with_name("splicore-launch.py").read_text()
 
 
+if "wg_manage" not in globals():
+    # scripts/build.sh embeds the same helpers before this module.
+    _wg_source = Path(__file__).with_name("wireguard.py")
+    exec(compile(_wg_source.read_bytes(), str(_wg_source), "exec"))
+
+
 class Failure(Exception):
     def __init__(self, category, detail):
         self.category = category
@@ -59,7 +65,7 @@ Recommended:
 4. Import/use the newly generated client profiles."""
 
 TCP_PROTOCOLS = {"snell", "ss2022", "socks5", "vless-reality", "vless-sudoku"}
-PORT_EDIT_PROTOCOLS = {"mieru", "snell", "socks5", "ss2022"}
+PORT_EDIT_PROTOCOLS = {"wireguard", "mieru", "snell", "socks5", "ss2022"}
 SS2022_DEFAULT_METHOD = "2022-blake3-aes-128-gcm"
 SS2022_KEY_BYTES = {SS2022_DEFAULT_METHOD: 16, "2022-blake3-aes-256-gcm": 32,
                     "2022-blake3-chacha20-poly1305": 32}
@@ -707,7 +713,7 @@ def ss2022_udp_request(env, default=None):
 
 
 def ss2022_check(doc):
-    # v0.6.9's managed Shadowsocks codec takes users[].key (not password
+    # v0.7.1's managed Shadowsocks codec takes users[].key (not password
     # or server_key). No SIP023 identity chains or separate server secrets.
     require(isinstance(doc, dict) and doc.keys() <= {"schema", "name", "listener", "display_endpoint", "settings", "users"},
             "CONFIG_INVALID", "unsupported SS2022 creation fields")
@@ -941,7 +947,9 @@ def render(desired, validate_tls=True):
                     "CONFIG_INVALID", "invalid display port policy")
         settings = document.get("settings", {})
         transport = listener_transport(node)
-        if protocol == "mieru":
+        if protocol == "wireguard":
+            wg_check(node)
+        elif protocol == "mieru":
             keys(settings, {"transport", "mtu", "multiplex"}, "Mieru settings")
             require(transport in ("tcp", "udp"), "CONFIG_INVALID", "BOTH requires two mapped inbounds")
         elif protocol == "snell":
@@ -966,7 +974,7 @@ def render(desired, validate_tls=True):
                 tls_check(settings.get("tls", {}))
         if protocol == "ss2022":
             document["users"][0]["account_name"] = "nb-" + name + "-0"
-        elif protocol != "snell":
+        elif protocol not in ("snell", "wireguard"):
             users = document.get("users")
             require(isinstance(users, list) and 1 <= len(users) <= (1 if protocol == "socks5" else 16),
                     "CONFIG_INVALID", "invalid managed user count")
@@ -983,8 +991,8 @@ def render(desired, validate_tls=True):
         for network in client_transports(node):
             host = str(endpoint_ip(endpoint["host"]) or endpoint["host"].lower())
             owners = display_owners.setdefault((network, host, endpoint["port"]), set())
-            require(not owners or (protocol != "ss2022" and "ss2022" not in owners),
-                    "PORT_CONFLICT", "SS2022 client endpoint overlaps another managed node")
+            require(not owners or (protocol not in ("ss2022", "wireguard") and not owners.intersection({"ss2022", "wireguard"})),
+                    "PORT_CONFLICT", "SS2022 or WireGuard client endpoint overlaps another managed node")
             owners.add(protocol)
         for socket_transport, host, port, relay in node_bindings(node):
             if port == 0:
@@ -998,8 +1006,13 @@ def render(desired, validate_tls=True):
             others.append((address, relay))
         if not node.get("enabled", True):
             continue
+        if protocol == "wireguard":
+            continue  # Managed endpoint, never passed to inbound plan/apply.
         family = {"vless-reality": "vless", "vless-sudoku": "vless", "ss2022": "shadowsocks"}.get(protocol, protocol)
         documents.append((name, family, document))
+    pools = [wg_network(n["document"]["settings"]["network"]) for n in wg_nodes(desired)]
+    require(len(pools) <= 64 and not any(a.overlaps(b) for i, a in enumerate(pools) for b in pools[i+1:]),
+            "CONFIG_INVALID", "too many WireGuard endpoints or overlapping tunnel subnets")
     require(len(documents) <= 64, "CONFIG_INVALID", "native inbound limit exceeded")
     guard_mutations(desired)
     for node in desired["nodes"]:
@@ -1020,6 +1033,8 @@ def redacted_plan(desired):
     for node in desired["nodes"]:
         try:
             documents = render(dict(empty(), nodes=[node]))
+            if node["protocol"] == "wireguard":
+                nodes.append(listener_summary(node))
             nodes.extend({"id": name, "protocol": protocol, "listener": doc["listener"]}
                          for name, protocol, doc in documents)
         except Failure as exc:
@@ -1436,6 +1451,9 @@ class Runtime:
             tx = load(self.transaction)
             self.validate_transaction(tx)
             result["generation"] = {key: tx.get(key) for key in ("phase", "candidate", "old", "error_code", "failed_phase")}
+        current = self.target(self.current) if self.current.is_symlink() else None
+        if current and (current / "wg-pending.json").exists():
+            result["wireguard"] = {"pending": True, "recovery": "check the managed endpoint revision"}
         return result
 
     def recover_lifecycle(self):
@@ -1535,6 +1553,8 @@ class Runtime:
             if protocol and node["protocol"] != protocol:
                 continue
             doc = node["document"]
+            if node["protocol"] == "wireguard" and (not node["enabled"] or not any(p["enabled"] for p in wg_peers(node))):
+                continue
             if node["protocol"] == "snell" and not node.get("enabled", True):
                 continue
             if node["protocol"] in ("socks5", "ss2022"):
@@ -1656,7 +1676,7 @@ class Runtime:
         caps = release.get('capabilities', {})
         for node in graph['nodes']:
             kind = node['protocol']
-            if kind in ('socks5', 'ss2022'):
+            if kind in ('socks5', 'ss2022', 'wireguard'):
                 require(caps.get(kind, {}).get('managed'), 'STATE_VERSION_UNSUPPORTED',
                         'Splicore ' + release['version'] + ' cannot run the configured ' + kind.upper() + ' nodes; snapshots retained')
             if kind == 'snell':
@@ -1804,10 +1824,23 @@ class Runtime:
                                restore_db=db if self.adapter != 'fixture' else None, acknowledge=acknowledge)
 
     def service_firewall_pairs(self, graph):
-        return set().union(*(self.firewall_pairs(graph, p) for p in ("snell", "socks5", "ss2022")))
+        return set().union(*(self.firewall_pairs(graph, p) for p in ("snell", "socks5", "ss2022", "wireguard")))
 
     def start(self, restart=False):
         with self.locked():
+            # An interrupted peer edit may need the service to come back
+            # before its committed revision can be read. Only explicit start
+            # and restart may bring up an inactive service for this purpose.
+            current = self.target(self.current)
+            if current and (current / "wg-pending.json").exists():
+                self.verify_generation_state(current)
+                service = Service(self.adapter, current, self.fixture)
+                if not service.call("active", ok=False):
+                    service.call("start")
+                    deadline = time.monotonic() + 15
+                    while not (current / "control.sock").exists():
+                        require(time.monotonic() < deadline, "SERVICE_START", "control socket did not appear")
+                        time.sleep(0.1)
             self.recover()
             current = self.target(self.current)
             require(current, "SERVICE_START", "runtime not installed")
@@ -1865,7 +1898,7 @@ class Runtime:
                 try:
                     with tarfile.open(temporary, "w:gz") as archive:
                         if unified:
-                            text = ("project=NoBrand-OneClick\nversion=" + os.environ.get("SCRIPT_VERSION", "4.5.0")
+                            text = ("project=NoBrand-OneClick\nversion=" + os.environ.get("SCRIPT_VERSION", "4.6.0")
                                     + "\nschema_version=3\nownership=nobrand-v3\ncontents=state,config\n")
                             info = tarfile.TarInfo("manifest.txt")
                             info.size, info.mode = len(text.encode()), 0o600
@@ -2029,6 +2062,8 @@ class Runtime:
 
     def protocol(self, protocol, operation, selector="", artifacts=None, proxy="", preview=False):
         self.refuse_legacy()
+        if protocol == "wireguard":
+            return wg_manage(self, operation, selector, artifacts, proxy, preview)
         created_tls = None
         if protocol == "ss2022":
             require(operation in ("install", "status", "doctor", "menu", "show", "export", "set-port", "set-endpoint", "set-listen",
@@ -2432,7 +2467,8 @@ class Runtime:
             path = generation / "documents" / (name + ".json")
             save(path, document)
             command([binary, "inbound", "validate", "--protocol", protocol, "--file", path])
-        if self.adapter != "fixture" and guard_mutations(load(generation / "desired.json")):
+        graph = load(generation / "desired.json")
+        if self.adapter != "fixture" and (guard_mutations(graph) or wg_nodes(graph)):
             # Native client validation is a control API operation. Use a private
             # temporary daemon with its client runtime stopped: no public or
             # guard listeners, no production pointers, no service cutover.
@@ -2464,7 +2500,12 @@ class Runtime:
 
     def apply_guards(self, generation, binary, desired):
         bootstrap = generation / "bootstrap.yaml"
-        for index, mutation in enumerate(guard_mutations(desired)):
+        endpoints = wg_nodes(desired)
+        for node in endpoints:
+            # The validation daemon stages endpoints without starting listeners.
+            wg_call(generation, "create", data=wg_config(node), binary=binary)
+        mutations = [wg_ingress(n) for n in endpoints] + guard_mutations(desired)
+        for index, mutation in enumerate(mutations):
             path, plan = generation / ("guard-" + str(index) + ".json"), generation / "plan.json"
             save(path, mutation)
             result = command([binary, "client", "plan", "--config", bootstrap, "--file", path], ok=False)
@@ -2479,7 +2520,8 @@ class Runtime:
         def bindings(graph):
             result = set()
             for node in graph["nodes"]:
-                if not node.get("enabled", True):
+                if not node.get("enabled", True) or (node["protocol"] == "wireguard"
+                        and not any(p["enabled"] for p in wg_peers(node))):
                     continue
                 result.update(node_bindings(node))
                 if node.get("guard"):
@@ -2511,8 +2553,11 @@ class Runtime:
         binary, bootstrap = generation / "splicore", generation / "bootstrap.yaml"
         desired = load(generation / "desired.json")
         self.apply_guards(generation, binary, desired)
-        if guard_mutations(desired):
+        if guard_mutations(desired) or wg_nodes(desired):
             command([binary, "client", "start", "--config", bootstrap])
+        for node in wg_nodes(desired):
+            if node["enabled"]:
+                wg_call(generation, "start", node["id"])
         for name, protocol, document in documents:
             path, plan = generation / "documents" / (name + ".json"), generation / "plan.json"
             result = command([binary, "inbound", "plan", "--protocol", protocol, "--config", bootstrap, "--file", path])
@@ -2531,7 +2576,7 @@ class Runtime:
     def health(self, generation, documents=None, record=False):
         documents = documents if documents is not None else render(load(generation / "desired.json"))
         result = command([generation / "splicore", "inbound", "list", "--config", generation / "bootstrap.yaml"], "HEALTH")
-        items = json.loads(result.stdout)["items"]
+        items = json.loads(result.stdout)["items"] or []
         require(len(items) == len(documents) and all(i.get("health") == "healthy" for i in items), "HEALTH", "inbound health/count differs")
         expected = {d[2]["name"] for d in documents}
         require({item["inbound"]["name"] for item in items} == expected, "HEALTH", "inbound identity differs")
@@ -2557,20 +2602,30 @@ class Runtime:
             mapping[name] = inbound["id"]
         if record:
             save(generation / "resource-map.json", mapping)
-        guards = guard_mutations(load(generation / "desired.json"))
-        if guards:
+        graph = load(generation / "desired.json")
+        guards = guard_mutations(graph)
+        endpoints = wg_nodes(graph)
+        if guards or endpoints:
             client = json.loads(command([generation / "splicore", "client", "status", "--config",
                                          generation / "bootstrap.yaml"], "HEALTH").stdout)
             require(client.get("health") == "healthy" and client["state"]["enabled"],
                     "HEALTH", "native local guard runtime is not healthy")
             expected_guards = [m["local_inbound"] for m in guards if m["resource"] == "local-inbound"]
             actual = client["state"]["local_inbounds"]
-            require(len(actual) == len(expected_guards) and all(
+            for node in endpoints:
+                status = wg_call(generation, "status", node["id"])
+                running = node["enabled"] and any(p["enabled"] for p in wg_peers(node))
+                require(wg_matches(node, status) and (status.get("state") == "ACTIVE") == running,
+                        "HEALTH", "WireGuard state differs from private configuration")
+                spec = wg_ingress(node)["local_inbound"]
+                require(any(all(row.get(k) == spec[k] for k in ("id", "kind", "endpoint_tag", "selected_outbound"))
+                            for row in actual), "HEALTH", "WireGuard ingress missing")
+            require(len(actual) == len(expected_guards) + len(endpoints) and all(
                 any(a["id"] == e["id"] and a["listen"] == e["listen"] and a.get("tunnel") == e["tunnel"]
                     and a.get("sniffing") == e["sniffing"] for a in actual) for e in expected_guards)
-                and client["state"]["network"]["route"]["rules"] == guards[-1]["network"]["route"]["rules"],
+                and (not guards or client["state"]["network"]["route"]["rules"] == guards[-1]["network"]["route"]["rules"]),
                 "HEALTH", "native local guard or routing differs from desired intent")
-        return {"inbound_count": len(items), "health": "healthy", "local_tunnel_guards": len(guards) - 1 if guards else 0,
+        return {"inbound_count": len(items), "wireguard_count": len(endpoints), "health": "healthy", "local_tunnel_guards": len(guards) - 1 if guards else 0,
                 "traffic_qualification": "PENDING"}
 
     def checkpoint(self, tx, phase):
@@ -2650,6 +2705,7 @@ class Runtime:
                 time.sleep(0.1)
 
     def recover(self):
+        wg_recover(self, self.target(self.current))
         if not self.transaction.exists():
             return {"recovery": "not-needed"}
         tx = load(self.transaction)
@@ -2661,7 +2717,7 @@ class Runtime:
         return {"recovery": load(self.transaction)["phase"]}
 
     def deploy(self, desired, artifacts=None, proxy="", force=False, probe=False, key_material=None, expected_generation=None,
-               new_encryption_nodes=(), recheck_listener_ids=(), restore_db=None, acknowledge=False):
+               new_encryption_nodes=(), recheck_listener_ids=(), restore_db=None, acknowledge=False, expected_wg=None):
         install_arch()
         self.refuse_legacy()
         self.safe()
@@ -2683,6 +2739,11 @@ class Runtime:
             require(expected_generation is None or expected_generation == (old.name if old else ""),
                     "STATE_CHANGED", "runtime changed since request was collected; retry with current state")
             before = load(old / "desired.json") if old else empty()
+            # Hot peer edits leave the generation ID unchanged. Reject a stale
+            # graph collected before a concurrent rotation, removal or disable.
+            if old and restore_db is None and key_material is None:
+                require(wg_nodes(before) == (wg_nodes(desired) if expected_wg is None else expected_wg),
+                        "STATE_CHANGED", "WireGuard configuration changed, reload before applying")
             self.check_external_ports(desired, before, recheck_listener_ids)
             self.port_preflight(desired, old)
             old_ids = {node["id"] for node in before["nodes"]}
@@ -2949,7 +3010,7 @@ def main(argv=None):
             if args.action == "doctor":
                 runtime.verify_installed_binary(current)
                 result.update(runtime.health(current))
-    if args.action == "protocol" and args.operation == "export" and isinstance(result, str):
+    if args.action == "protocol" and (args.operation == "export" or args.protocol == "wireguard") and isinstance(result, str):
         print(result.rstrip("\n"))
     else:
         print(json.dumps(result, indent=2))

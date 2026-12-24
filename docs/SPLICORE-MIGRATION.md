@@ -12,9 +12,15 @@
 
 参见 [README](../README.md) 的命令。Debian/Ubuntu、RHEL 系和 Alpine 的依赖/服务模板保留；本管理器只接受 Linux AMD64 正式发行包，其他架构拒绝，无源码编译或 legacy fallback。
 
-状态 authority：`architecture=splicore-native`、`splicore_version=v0.6.9`、`config_schema=1`。产品 registry 的 `schema_version=3` 与原生 desired schema 是不同层次。节点直接保存原生 managed creation 文档，不经过 Xray/sing-box 配置转换。
+状态 authority：`architecture=splicore-native`、`splicore_version=v0.7.1`、`config_schema=1`。产品 registry 的 `schema_version=3` 与原生 desired schema 是不同层次。节点直接保存原生 managed creation 文档，不经过 Xray/sing-box 配置转换。
 
 默认 Mieru 是 TCP、MTU 1400、traffic off、低熵关闭。BOTH 映射为一对 TCP/UDP inbound，UDP 使用 port+1。无独立 Mita 下载、账号 metrics scheduler、配额或 tc 限速。旧版的 unsupported CLI 选项会拒绝。
+
+## WireGuard
+
+更新管理器和 Splicore 后，可通过 `sudo nobrand wg` 新建节点。每个节点使用一个受管用户态端点和对应的本地入口，每台设备单独管理。自动选择 UDP 监听端口时遵循入口的端口段。入口要求严格地址绑定时无法使用通配监听，请保留原有入口限制。
+
+备份包含客户端私钥、预共享密钥、服务端私钥和数据库。请限制备份访问权限。恢复旧备份可能恢复当时的 Peer 权限和密钥，恢复后请核对设备列表。含 WireGuard 的配置无法直接降级到 v0.6.9 及更早的内核。
 
 ## TLS
 
@@ -30,9 +36,9 @@ cover 不是已认证 VLESS 的目的地白名单；项目没有在这里添加�
 
 ## 原生版本升级
 
-从 v4.3.0、v4.4.0 或 v4.4.1 升级到 v4.5.0 时，先备份并保留原数据库、配套的提交见证文件、引导配置和 Vault 主密钥。用新版安装器执行 `sudo bash install-nobrand.sh manager upgrade`，再执行 `sudo nobrand runtime upgrade` 将 Splicore 从 v0.6.7 升至 v0.6.9。已有见证的数据库无需重新建立基线，已有 Snell 节点保留原 PSK。用 `sudo nobrand runtime status` 确认当前版本。
+从 v4.3.0、v4.4.0、v4.4.1 或 v4.5.0 升级到 v4.6.0 时，先备份并保留原数据库、配套的提交见证文件、引导配置和 Vault 主密钥。用新版安装器执行 `sudo bash install-nobrand.sh manager upgrade`，再执行 `sudo nobrand runtime upgrade` 将 Splicore 从 v0.6.7 或 v0.6.9 升至 v0.7.1。已有见证的数据库无需重新建立基线，已有 Snell 节点保留原 PSK。用 `sudo nobrand runtime status` 确认当前版本。
 
-从 v4.2.0 升级时，先用旧版做私有备份，再用 v4.5.0 安装器执行 `manager upgrade` 更新管理器。检查旧库状态并明确接受现有内容后，执行 `sudo nobrand runtime upgrade --acknowledge-current-state` 单独升级内核，不要同时改节点。v0.6.9 首次为旧库建立 Commit Witness 基线，只能证明基线以后的提交。保留原代 DB、Vault 主密钥、配置与二进制；对带 witness 的节点备份时必须保留匹配的 sidecar。发现 pending、损坏或不匹配时保留现场，不自行删除 witness 或覆盖 DB。详见 [上游升级说明](https://github.com/ike-sh/Splicore/blob/v0.6.9/docs/UPGRADE.md)。
+从 v4.2.0 升级时，先用旧版做私有备份，再用 v4.6.0 安装器执行 `manager upgrade` 更新管理器。检查旧库状态并明确接受现有内容后，执行 `sudo nobrand runtime upgrade --acknowledge-current-state` 单独升级内核，不要同时改节点。v0.7.1 首次为旧库建立 Commit Witness 基线，只能证明基线以后的提交。保留原代 DB、Vault 主密钥、配置与二进制；对带 witness 的节点备份时必须保留匹配的 sidecar。发现 pending、损坏或不匹配时保留现场，不自行删除 witness 或覆盖 DB。详见 [上游升级说明](https://github.com/ike-sh/Splicore/blob/v0.7.1/docs/UPGRADE.md)。
 
 候选先校验证书、端口、bootstrap 与 inbound；REALITY 另在 client runtime 停止的私有进程中校验 guard/rules。完成后才停止主服务并切换指针。失败恢复同一 Splicore 架构的上一代 binary/config/database/master key。首次失败不启动任何旧 Core。
 

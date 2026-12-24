@@ -35,13 +35,26 @@ nb_port_available_for_transport 3600 TCP && fail 'reserved tail base must reject
 nb_port_available_for_transport 3600 UDP && fail 'reserved tail base must reject UDP'
 nb_port_available_for_transport 3611 TCP || fail 'free tail port should be available'
 
+(
+  nb_registry_rows() { :; }
+  NOBRAND_TEST_RANDOM_START=98
+  assert_eq 3601 "$(nb_select_available_port BOTH)" 'pair wraps inside derived range'
+  assert_eq 3699 "$(nb_select_available_port TCP+UDP)" 'same-number dual listener may use last port'
+  nb_ingress_profile_auto_range() { printf '30001|30020'; }
+  NOBRAND_TEST_RANDOM_START=19
+  assert_eq 30001 "$(nb_select_available_port BOTH)" 'pair stays inside custom range'
+  nb_ingress_profile_auto_range() { printf '30001|30001'; }
+  if nb_select_available_port BOTH 2>/dev/null; then fail 'single port cannot hold a pair'; fi
+  nb_port_is_listening() { return 0; }
+  if nb_select_available_port UDP 2>/dev/null; then fail 'exhausted pool must not fall back'; fi
+)
 unset NOBRAND_TEST_LOCAL_IPV4
 nb_detect_local_ipv4() { return 1; }
 # Read indirectly by nb_select_available_port from the sourced installer.
 # shellcheck disable=SC2034
 NOBRAND_TEST_RANDOM_START=0
-fallback="$(nb_select_available_port UDP)"
-nb_valid_port "$fallback" || fail 'no-IPv4 fallback must return valid port'
+if nb_select_available_port UDP 2>/dev/null; then fail 'missing range must require explicit port'; fi
+nb_port_available_for_transport 443 TCP || fail 'manual port outside pool remains available'
 
 pass 'common tail-port allocator and transport-aware registry'
 

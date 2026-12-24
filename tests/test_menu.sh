@@ -292,21 +292,22 @@ nobrand_backup_menu_loop() { printf 'top:backup\n' >>"$action_log"; }
 snell_menu_loop() { printf 'top:snell\n' >>"$action_log"; }
 socks5_menu_loop() { printf 'top:socks5\n' >>"$action_log"; }
 ss2022_menu_loop() { printf 'top:ss2022\n' >>"$action_log"; }
+wireguard_menu_loop() { printf 'top:wireguard\n' >>"$action_log"; }
 zh_labels=(Mieru 'Snell v4 / v5 / v6' 'Hysteria2 + Salamander' 'TUIC v5' 'VLESS REALITY + Vision'
   'VLESS + FinalMask + Sudoku' 'SOCKS5 代理' 'Shadowsocks 2022' 'SSH Tunnel' '端口转发 / Port Forward'
-  '网络入口 / Ingress' '查看全部节点' '综合状态' 'Doctor / 诊断' '备份 / 恢复' '性能 / BBR / FQ' '帮助 / CLI' '卸载 NoBrand-OneClick' '退出')
+  '网络入口 / Ingress' '查看全部节点' '综合状态' 'Doctor / 诊断' '备份 / 恢复' '性能 / BBR / FQ' '帮助 / CLI' '卸载 NoBrand-OneClick' 'WireGuard 节点与设备' '退出')
 en_labels=(Mieru 'Snell v4 / v5 / v6' 'Hysteria2 + Salamander' 'TUIC v5' 'VLESS REALITY + Vision'
   'VLESS + FinalMask + Sudoku' 'SOCKS5 proxy' 'Shadowsocks 2022' 'SSH Tunnel' 'Port Forward'
-  Ingress 'List all nodes' Status 'Doctor / Diagnostics' 'Backup / Restore' 'Performance / BBR / FQ' 'Help / CLI' 'Uninstall NoBrand-OneClick' Exit)
-routes=(mieru snell hy2 tuic reality vless socks5 ss2022 ssh forward ingress nodes status doctor backup network help uninstall)
+  Ingress 'List all nodes' Status 'Doctor / Diagnostics' 'Backup / Restore' 'Performance / BBR / FQ' 'Help / CLI' 'Uninstall NoBrand-OneClick' 'WireGuard nodes and peers' Exit)
+routes=(mieru snell hy2 tuic reality vless socks5 ss2022 ssh forward ingress nodes status doctor backup network help uninstall wireguard)
 for language in zh en; do
   if [ "$language" = zh ]; then LANG_ZH=1; labels=("${zh_labels[@]}"); else LANG_ZH=0; labels=("${en_labels[@]}"); fi
   # Assert the complete rendered table in order, not just presence of strings.
   set_inputs 0; nobrand_menu_loop >"$fixture/top.out"
-  expected="$(for n in {1..18}; do printf ' %2d) %s\n' "$n" "${labels[n-1]}"; done; printf '  0) %s\n' "${labels[18]}")"
+  expected="$(for n in {1..19}; do printf ' %2d) %s\n' "$n" "${labels[n-1]}"; done; printf '  0) %s\n' "${labels[19]}")"
   assert_eq "$expected" "$(grep -E '^[[:space:]]*[0-9]+[)]' "$fixture/top.out")" "top menu $language labels and numbers"
   # Record the exact callback for each keystroke including invalid values.
-  : >"$action_log"; set_inputs invalid -1 19 '' {1..18} 0; nobrand_menu_loop >/dev/null
+  : >"$action_log"; set_inputs invalid -1 20 '' {1..19} 0; nobrand_menu_loop >/dev/null
   assert_eq "$(printf 'top:%s\n' "${routes[@]}")" "$(<"$action_log")" "top menu $language actual handler order"
 done
 # Consumed by the sourced menu translations below.

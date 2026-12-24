@@ -5,21 +5,26 @@ python3 - "$TEST_ROOT" <<'PY'
 import json, pathlib, re, sys
 root=pathlib.Path(sys.argv[1])
 release=json.loads((root/'runtime/splicore-release.json').read_text())
-assert release['version']=='v0.6.9'
-assert release['commit']=='2d0e1402e50221979753c20f617d87e483e6a2b5'
+assert release['version']=='v0.7.1'
+assert release['commit']=='9a1347c922c208245cefba58a20b07427c7590a5'
 assert set(release['assets']) == {'amd64'}
-assert release['assets']['amd64']['name']=='splicore-v0.6.9-linux-amd64.tar.gz'
-assert release['assets']['amd64']['sha256']=='5a964c01a8208f9812449fd3b5be6e45a29e29de1cc69f8d2d2766787635aef2'
-assert release['assets']['amd64']['binary_sha256']=='7ed209943a39193f9691945ac08cb9eb161c1168a06b25abe778cfa2803294af'
-assert release['manifest_sha256']=='f09ed9d317efbbfad38195e556f9970bd0d3f981eb6156e67b0ebc234d760277'
-assert release['checksum_sha256']=='d1a4c7c0306b2dc09ce53d8f1fb8427be9b6d471e9247a0576c9f5e7a6aa6311'
+assert release['assets']['amd64']['name']=='splicore-v0.7.1-linux-amd64.tar.gz'
+assert release['assets']['amd64']['sha256']=='f29bde002ad1603574ed43ea35f3e0f9c69c9446292b6ee357c0326393cfb07a'
+assert release['assets']['amd64']['binary_sha256']=='bccfca976386fff30cc8c507047db901d1b5ebb885dae4581b2a655d9e10d4af'
+assert release['manifest_sha256']=='eba0cfca7dd6fdb58ca01a793b06b261b70ef793d2972fe1538c9d4adc2583f2'
+assert release['checksum_sha256']=='d6484105f484f15d42f9b13dcaba07936ac390709e83e1e8f9acea8de9eba86c'
 assert release['capabilities']['vless-reality']['local_tunnel_guard']
 assert release['capabilities']['vless-sudoku']['managed']
 assert not release['capabilities']['vless-sudoku']['requires_external_xray']
 assert release['capabilities']['vless-sudoku']['vless_encryption']
 assert release['capabilities']['socks5']['managed']
 assert release['capabilities']['socks5']['protocol_key'] == 'socks5/5/base'
-assert set(release['rollback_releases']) == {'v0.4.0', 'v0.5.0', 'v0.6.4', 'v0.6.5', 'v0.6.7'}
+assert set(release['rollback_releases']) == {'v0.4.0', 'v0.5.0', 'v0.6.4', 'v0.6.5', 'v0.6.7', 'v0.6.9'}
+assert release['capabilities']['wireguard']['backend'] == 'userspace'
+prior = release['rollback_releases']['v0.6.9']
+assert prior['commit'] == '2d0e1402e50221979753c20f617d87e483e6a2b5' and prior['commit_witness']
+assert prior['assets']['amd64']['sha256'] == '5a964c01a8208f9812449fd3b5be6e45a29e29de1cc69f8d2d2766787635aef2'
+assert prior['assets']['amd64']['binary_sha256'] == '7ed209943a39193f9691945ac08cb9eb161c1168a06b25abe778cfa2803294af'
 previous = release['rollback_releases']['v0.6.7']
 assert previous['commit'] == 'a5ecdc5785fbcf978534046517d1692613d91706'
 assert previous['commit_witness'] and previous['vless_encryption']
@@ -52,7 +57,7 @@ assert 'sing-box/releases' not in active
 assert 'enfein/mieru/releases' not in active
 assert 'apernet/hysteria/releases' not in active
 assert 'Native Local Tunnel Guard' in (root/'README.md').read_text() or 'Local Tunnel Guard' in (root/'README.md').read_text()
-print('[PASS] official v0.6.9 release hashes, Linux amd64 and rollback-only pins')
+print('[PASS] official v0.7.1 release hashes, Linux amd64 and rollback-only pins')
 PY
 
 workspace="$(mktemp -d)"

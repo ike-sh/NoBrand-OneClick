@@ -1578,8 +1578,9 @@ nobrand_menu_loop() {
     t ' 16) 性能 / BBR / FQ' ' 16) Performance / BBR / FQ'
     t ' 17) 帮助 / CLI' ' 17) Help / CLI'
     t ' 18) 卸载 NoBrand-OneClick' ' 18) Uninstall NoBrand-OneClick'
+    t ' 19) WireGuard 节点与设备' ' 19) WireGuard nodes and peers'
     t '  0) 退出' '  0) Exit'
-    read_tty choice "$(t '请选择 [0-18]: ' 'Choose [0-18]: ')" || return 0
+    read_tty choice "$(t '请选择 [0-19]: ' 'Choose [0-19]: ')" || return 0
     case "$choice" in
       1) menu_loop ;;
       2) snell_menu_loop ;;
@@ -1598,6 +1599,7 @@ nobrand_menu_loop() {
       15) nobrand_backup_menu_loop ;;
       16) nobrand_menu_run do_perf; menu_pause ;;
       17) nobrand_usage; menu_pause ;;
+      19) wireguard_menu_loop ;;
       18)
         YES=0
         set +e

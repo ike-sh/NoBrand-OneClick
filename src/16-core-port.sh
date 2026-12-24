@@ -320,39 +320,21 @@ nb_port_available_for_profile() {
 }
 
 nb_select_available_port() {
-  local transport profile_id="${2:-$NOBRAND_LEGACY_INGRESS_PROFILE_ID}" bounds lo hi selected attempt random_value rc=0
+  local transport profile_id="${2:-$NOBRAND_LEGACY_INGRESS_PROFILE_ID}" bounds lo hi last
   case "$1" in BOTH|TCP+UDP) transport="$1" ;; *) transport="$(nb_normalize_transport "$1")" || return 1 ;; esac
-  bounds="$(nb_ingress_profile_auto_range "$profile_id" 2>/dev/null)" || rc=$?
-  if [ "$rc" -eq 0 ] && [ -n "$bounds" ]; then
-    lo="${bounds%%|*}"
-    hi="${bounds#*|}"
-    if selected="$(nb_scan_port_span "$lo" "$hi" nb_port_available_for_profile "$transport" "$profile_id")"; then
-      printf '%s' "$selected"
-      return 0
-    fi
+  if ! bounds="$(nb_ingress_profile_auto_range "$profile_id" 2>/dev/null)" || [ -z "$bounds" ]; then
+    printf '%s\n' '没有可用的自动端口段，请指定 --port 或配置入口端口段。 / No automatic port range. Specify --port or configure an ingress range.' >&2
+    return 1
   fi
-  # Explicit profiles fail closed. manual-only has no pool, while exhausted
-  # derived/custom ranges never silently escape into an unrelated random port.
-  [ "$profile_id" = "$NOBRAND_LEGACY_INGRESS_PROFILE_ID" ] || return 1
-  attempt=0
-  while [ "$attempt" -lt 512 ]; do
-    if command -v openssl >/dev/null 2>&1; then
-      random_value="$(openssl rand -hex 2 2>/dev/null || true)"
-      if [[ "$random_value" =~ ^[0-9a-fA-F]{4}$ ]]; then
-        selected=$((1025 + 16#$random_value % (65535 - 1025 + 1)))
-      else
-        selected=$((1025 + RANDOM % (65535 - 1025 + 1)))
-      fi
-    else
-      selected=$((1025 + RANDOM % (65535 - 1025 + 1)))
-    fi
-    if nb_port_available_for_transport "$selected" "$transport"; then
-      printf '%s' "$selected"
-      return 0
-    fi
-    attempt=$((attempt + 1))
-  done
-  return 1
+  lo="${bounds%%|*}"
+  hi="${bounds#*|}"
+  last="$hi"
+  # BOTH consumes two consecutive numbers. TCP+UDP shares one number.
+  if [ "$transport" = BOTH ]; then last=$((hi - 1)); fi
+  if ! nb_scan_port_span "$lo" "$last" nb_port_available_for_profile "$transport" "$profile_id"; then
+    printf '自动端口段 %s-%s 没有可用的 %s 端口，请手动指定 --port。 / No free port in range.\n' "$lo" "$hi" "$transport" >&2
+    return 1
+  fi
 }
 
 nb_warn_if_outside_recommended_range() {

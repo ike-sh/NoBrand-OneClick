@@ -1094,6 +1094,7 @@ nb_ingress_show() {
 
 nb_ingress_owner_capability() {
   case "$1" in
+    wireguard:*) printf wildcard ;;
     splicore:*|splicore-aux:*|ss2022:*|snell:*|socks5:*|mieru:*|tuic:*|hysteria2:*|vless-reality:*|vless-sudoku:*) printf native-bind ;;
     forward:*)
       if [ "$(nb_owner_ingress_method "$1" 2>/dev/null || true)" = address-match ]; then
@@ -1117,7 +1118,14 @@ nb_ingress_apply_owner() {
       local profile_id
       profile_id="$(nb_owner_ingress_profile_id "$owner")" || return 1
       nb_prepare_ingress_deployment "$profile_id" native-bind || return 1
-      NOBRAND_SPLICORE_LISTEN="$INGRESS_LISTEN_HOST" nb_splicore_call protocol --protocol "$(jq -r --arg id "${owner#splicore:}" '.nodes[]|select(.id==$id)|.protocol' "${NOBRAND_STATE_DIR}/splicore/current/desired.json")" --operation set-listen --selector "${owner#splicore:}"
+      local protocol
+      protocol="$(jq -er --arg id "${owner#splicore:}" '.nodes[]|select(.id==$id)|.protocol' "${NOBRAND_STATE_DIR}/splicore/current/desired.json")" || return 1
+      if [ "$protocol" = wireguard ]; then
+        [ "$INGRESS_ENFORCEMENT_RESOLVED" = permissive ] && return 0
+        warn 'WireGuard 仅支持通配 UDP 监听，无法应用 strict 入口限制。'
+        return 1
+      fi
+      NOBRAND_SPLICORE_LISTEN="$INGRESS_LISTEN_HOST" nb_splicore_call protocol --protocol "$protocol" --operation set-listen --selector "${owner#splicore:}"
       ;;
     forward:*) forward_apply_ingress_enforcement "${owner#forward:}" ;;
     ssh-tunnel:*) return 0 ;;

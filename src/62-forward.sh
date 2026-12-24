@@ -322,7 +322,7 @@ forward_realm_address() {
 }
 
 forward_generate_realm_config() {
-  local state="$1" output="$2" tmp dns_json mode dns_protocol nameservers
+  local state="$1" output="$2" tmp dns_json mode dns_protocol nameservers purpose="${3:-deploy}"
   local rule_id protocol listen_host listen_port target_host target_port options
   local no_tcp use_udp through interface listen_interface listen_transport remote_transport
   local tcp_timeout udp_timeout proxy_send proxy_accept proxy_version proxy_accept_timeout
@@ -352,11 +352,14 @@ forward_generate_realm_config() {
         udp) no_tcp=true; use_udp=true ;;
         both) no_tcp=false; use_udp=true ;;
       esac
+      # Candidate validation must never expose a second public listener.
+      if [ "$purpose" = probe ]; then listen_host=127.0.0.1; fi
       endpoint="$(forward_realm_address "$listen_host" "$listen_port")"
       target="$(forward_realm_address "$target_host" "$target_port")"
       through="$(jq -r '.through' <<<"$options")"
       interface="$(jq -r '.interface' <<<"$options")"
       listen_interface="$(jq -r '.listen_interface' <<<"$options")"
+      if [ "$purpose" = probe ]; then listen_interface=""; fi
       listen_transport="$(jq -r '.listen_transport' <<<"$options")"
       remote_transport="$(jq -r '.remote_transport' <<<"$options")"
       tcp_timeout="$(jq -r '.tcp_timeout' <<<"$options")"
@@ -1040,7 +1043,7 @@ forward_generate_realm_probe_config() {
       || { rm -f "$probe_state" "${probe_state}.next"; return 1; }
   done < <(jq -r '.rules|sort_by(.rule_id)[]|select(.enabled and .backend=="realm")|
     [.rule_id,.protocol]|@tsv' "$state")
-  forward_generate_realm_config "$probe_state" "$output"
+  forward_generate_realm_config "$probe_state" "$output" probe
   local rc=$?
   rm -f "$probe_state" "${probe_state}.next"
   return "$rc"
