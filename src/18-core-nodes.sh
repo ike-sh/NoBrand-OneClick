@@ -64,6 +64,21 @@ NoBrand-OneClick ${SCRIPT_VERSION} — Multi-Ingress / Mieru / Snell v4 / v5 / v
   nobrand snell set-endpoint --name NAME
       [--advertise-host HOST --advertise-port PORT | --advertise-auto]
 
+  nobrand tsudoku                   打开原生 tsudoku 菜单（实验性）
+  nobrand tsudoku install [--name NAME] [--user USER] [--port PORT] [--ingress-profile PROFILE]
+      [--udp on|off|force] [--httpht URL] [--bandwidth DOWN,UP] [--credential-file FILE]
+      [--advertise-host HOST [--advertise-port PORT] | --advertise-auto] [--dry-run] [-y]
+      on 默认同号 TCP 和 UDP，off 仅 TCP，force 仅 UDP。生成的私密链接仅显示一次。
+  nobrand tsudoku status|doctor [--name NAME]
+  nobrand tsudoku show|start|stop|remove --name NAME
+  nobrand tsudoku set-port --name NAME --port PORT
+  nobrand tsudoku set-endpoint --name NAME --advertise-host HOST [--advertise-port PORT]
+  nobrand tsudoku user list --name NAME
+  nobrand tsudoku user add --name NAME --user USER [--credential-file FILE] [--bandwidth DOWN,UP]
+  nobrand tsudoku user enable|disable|remove --name NAME --user USER
+  nobrand tsudoku user rotate --name NAME --user USER [--credential-file FILE]
+  nobrand tsudoku user bandwidth --name NAME --user USER --bandwidth DOWN,UP
+
   nobrand wg                        打开 WireGuard 设备管理菜单
   nobrand wg install [--name NAME] [--peer DEVICE] [--port PORT] [--ingress-profile PROFILE]
       [--subnet 10.66.0.0/24] [--mtu 1420] [--dns 1.1.1.1] [--policy public|lan]
@@ -282,7 +297,7 @@ nb_all_node_rows() {
     vless-sudoku|sudoku|vless) return 0 ;;
     ssh|ssh-tunnel) ssh_tunnel_node_rows ;;
     forward|port-forward) forward_node_rows ;;
-    mieru|snell|socks5|ss2022|wireguard|wg|hy2|hysteria2|tuic|vless-reality|reality) return 0 ;;
+    mieru|snell|socks5|ss2022|tsudoku|wireguard|wg|hy2|hysteria2|tuic|vless-reality|reality) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -290,7 +305,7 @@ nb_all_node_rows() {
 # The port registry uses protocol:id; ingress references use splicore:id.
 # Read only public listener metadata. Never print a document or a credential.
 nb_is_native_owner() {
-  case "${1%%:*}" in splicore|splicore-aux|snell|ss2022|wireguard|socks5|mieru|tuic|hysteria2|vless-reality|vless-sudoku) ;;
+  case "${1%%:*}" in splicore|splicore-aux|snell|ss2022|tsudoku|wireguard|socks5|mieru|tuic|hysteria2|vless-reality|vless-sudoku) ;;
     *) return 1 ;; esac
   [ -f "${NOBRAND_STATE_DIR}/splicore/current/desired.json" ]
 }
@@ -391,7 +406,7 @@ nb_node_detail_rows() {
   while IFS='|' read -r owner transport port advertise_host advertise_port; do
     [ -n "$owner" ] || continue
     case "$filter:$owner" in
-      :*|all:*|wg:wireguard:*|wireguard:wireguard:*|mieru:mieru:*|snell:snell:*|ss2022:ss2022:*|socks5:socks5:*|hy2:hy2:*|hysteria2:hy2:*|tuic:tuic:*|vless-reality:vless-reality:*|reality:vless-reality:*|vless-sudoku:vless-sudoku:*|sudoku:vless-sudoku:*|vless:vless-*|forward:forward:*|port-forward:forward:*) ;;
+      :*|all:*|tsudoku:tsudoku:*|wg:wireguard:*|wireguard:wireguard:*|mieru:mieru:*|snell:snell:*|ss2022:ss2022:*|socks5:socks5:*|hy2:hy2:*|hysteria2:hy2:*|tuic:tuic:*|vless-reality:vless-reality:*|reality:vless-reality:*|vless-sudoku:vless-sudoku:*|sudoku:vless-sudoku:*|vless:vless-*|forward:forward:*|port-forward:forward:*) ;;
       *) continue ;;
     esac
     profile_id="$(nb_owner_ingress_profile_id "$owner")"

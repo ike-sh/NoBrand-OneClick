@@ -100,6 +100,7 @@ nb_splicore_call() (
   export USER_QUOTA_MB USER_EXPIRE USER_BANDWIDTH_MBPS USER_PACKAGE
   export PROFILE PROFILE_CLI MTU_CLI MULTIPLEXING_CLI HANDSHAKE_CLI TRAFFIC_CLI LOW_ENTROPY_CLI
   export PROTOCOL_CLI PORT_CLI PASSWORD_CLI ADVERTISE_CLI
+  export TS_USER TS_UDP TS_HTTPHT TS_CREDENTIAL_FILE TS_BANDWIDTH
   export WG_PEER WG_MTU WG_SUBNET WG_POLICY WG_NEW_NAME WG_DNS
   export SS2022_METHOD SS2022_KEY SS2022_UDP
   export SNELL_VERSION SNELL_PSK SNELL_QUIC_PROXY TUIC_SNI TUIC_USER HY2_SNI SCRIPT_VERSION
@@ -362,15 +363,20 @@ nb_splicore_protocol() {
       if [ "$protocol" = ss2022 ]; then
         nb_ss2022_prompt_options || return 1
       fi
-      if [[ "$protocol" = mieru || "$protocol" = socks5 || "$protocol" = ss2022 || "$protocol" = snell || "$protocol" = wireguard ]] && [ -z "${PORT:-}" ]; then
+      if [[ "$protocol" = mieru || "$protocol" = socks5 || "$protocol" = ss2022 || "$protocol" = snell || "$protocol" = wireguard || "$protocol" = tsudoku ]] && [ -z "${PORT:-}" ]; then
         read_tty PORT "$(t '服务端真实监听端口（回车自动分配）：' 'Server listen port (Enter to allocate): ')" || return 1
       fi
     fi
     transport=TCP
-    case "$protocol" in tuic|hysteria2|wireguard) transport=UDP ;; mieru) transport="${PROTOCOL:-TCP}" ;; esac
+    case "$protocol" in
+      tuic|hysteria2|wireguard) transport=UDP ;;
+      mieru) transport="${PROTOCOL:-TCP}" ;;
+      tsudoku) if [ "${TS_UDP:-on}" = force ]; then transport=UDP; fi ;;
+    esac
     transport="${transport^^}"
     local allocation="$transport"
-    if { [ "$protocol" = ss2022 ] && [ "${SS2022_UDP:-on}" = on ]; } || { [ "$protocol" = snell ] && [ "$SNELL_VERSION" = 5 ]; }; then
+    if { [ "$protocol" = tsudoku ] && [ "${TS_UDP:-on}" = on ]; } \
+      || { [ "$protocol" = ss2022 ] && [ "${SS2022_UDP:-on}" = on ]; } || { [ "$protocol" = snell ] && [ "$SNELL_VERSION" = 5 ]; }; then
       allocation=TCP+UDP
     fi
     if [ -z "${PORT:-}" ]; then
@@ -441,7 +447,7 @@ nb_splicore_protocol() {
     if [ -n "${ADVERTISE_HOST:-}" ]; then ADVERTISE_HOST="$(nb_normalize_endpoint_host "$ADVERTISE_HOST")"; fi
     display_port="$(normalize_uint "$display_port")"
     conflict="$(nb_endpoint_conflict_owner "${transport/BOTH/TCP}" "${ADVERTISE_HOST:-${NOBRAND_SPLICORE_AUTO_HOST:-}}" "$display_port" 2>/dev/null || true)"
-    if [ "$protocol" = ss2022 ] && [ "${SS2022_UDP:-on}" = on ] && [ -z "$conflict" ]; then
+    if [ "$allocation" = TCP+UDP ] && [ "$protocol" != snell ] && [ -z "$conflict" ]; then
       conflict="$(nb_endpoint_conflict_owner UDP "$display_host" "$display_port" 2>/dev/null || true)"
     fi
     if [ "$transport" = BOTH ] && [ -z "$conflict" ] && [ "$display_port" -lt 65535 ]; then
@@ -474,7 +480,7 @@ nb_splicore_protocol() {
   output="$(nb_splicore_call protocol --protocol "$protocol" --operation "$operation" \
     --selector "$selector" "${runtime_options[@]}")" || return $?
   case "$operation:$protocol" in
-    *:wireguard|*:ss2022|export:snell|install:socks5|export:socks5|export:vless-sudoku|subscription:vless-sudoku) ;;
+    *:tsudoku|*:wireguard|*:ss2022|export:snell|install:socks5|export:socks5|export:vless-sudoku|subscription:vless-sudoku) ;;
     show:*|client-config:*|export:*|user-show:*) human_output=1 ;;
     install:*|reconfigure:vless-sudoku|user-add:mieru)
       if [ "${DRY_RUN:-0}" -ne 1 ]; then human_output=1; fi
@@ -560,6 +566,10 @@ nb_splicore_route_main() {
   case "${ACTION:-}" in
     nobrand-runtime) nb_splicore_call "${NOBRAND_RUNTIME_ARGS[@]}" ;;
     nobrand-mieru-set-port) nb_splicore_protocol mieru set-port "$NOBRAND_NATIVE_SELECTOR" ;;
+    nobrand-tsudoku)
+      if [ "$NOBRAND_NATIVE_ACTION" = menu ]; then tsudoku_menu_loop; return $?; fi
+      nb_tsudoku_run "$NOBRAND_NATIVE_ACTION" "$NOBRAND_NATIVE_SELECTOR"
+      ;;
     nobrand-wg)
       if [ "$NOBRAND_NATIVE_ACTION" = menu ]; then wireguard_menu_loop; return $?; fi
       nb_wg_run "$NOBRAND_NATIVE_ACTION" "$NOBRAND_NATIVE_SELECTOR"

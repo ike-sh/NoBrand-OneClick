@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.7.0 - 2026-12-27
+
+- 将 Linux AMD64 内核更新至 [Splicore v0.8.0](https://github.com/ike-sh/Splicore/releases/tag/v0.8.0)，保留 v0.7.1 快照的识别和回滚能力。建议先备份，再分别升级管理器和内核。
+- 主菜单第 20 项和 `nobrand tsudoku` 新增原生 tsudoku/1 部署（实验性）。支持 tsumux、QUIC 和可选 HTTPHT，保留原有 VLESS + FinalMask Sudoku。
+- 自动监听端口遵循入口的计算范围或自定义段。默认 `on` 同时检查同号 TCP 和 UDP，`off` 仅 TCP，`force` 仅 UDP。手动指定仍允许使用段外空闲端口。
+- 支持单独增删、启停用户、轮换密钥和调整上下行限速。可自动生成仅显示一次的客户端链接，也可通过文件登记公开凭据。详见[使用说明](README.md#原生-tsudoku)。
+
 ## 4.6.0 - 2026-12-24
 
 - Linux AMD64 内核更新至 [Splicore v0.7.1](https://github.com/ike-sh/Splicore/releases/tag/v0.7.1)。保留 v0.6.9 旧快照的识别和回滚支持。从 v4.5.0 升级时，先备份，再分别更新管理器和内核，详见[升级说明](README.md#更新与回滚)。

@@ -47,6 +47,7 @@ unit_tests=(
   tests/test_splicore_release_contract.sh
   tests/test_mieru_listener_port.sh
   tests/test_wireguard_shell.sh
+  tests/test_tsudoku_shell.sh
   tests/test_splicore_qualification.sh
   tests/test_architecture_audit.sh
   tests/test_repository_sanitization.sh

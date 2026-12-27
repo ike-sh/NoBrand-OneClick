@@ -1,12 +1,12 @@
 # NoBrand-OneClick
 
-各原生代理协议共享正式版 **Splicore v0.7.1** 运行时。详见 [上游发行页](https://github.com/ike-sh/Splicore/releases/tag/v0.7.1)。
+各原生代理协议共享正式版 **Splicore v0.8.0** 运行时。详见 [上游发行页](https://github.com/ike-sh/Splicore/releases/tag/v0.8.0)。
 
 支持平台：Linux AMD64 (x86_64)
 
-当前版本 [v4.6.0](https://github.com/ike-sh/NoBrand-OneClick/tree/v4.6.0)。可在 [GitHub Releases](https://github.com/ike-sh/NoBrand-OneClick/releases/tag/v4.6.0) 下载安装器和校验文件。更新内容见 [CHANGELOG](CHANGELOG.md)。
+当前版本 [v4.7.0](https://github.com/ike-sh/NoBrand-OneClick/tree/v4.7.0)。可在 [GitHub Releases](https://github.com/ike-sh/NoBrand-OneClick/releases/tag/v4.7.0) 下载安装器和校验文件。更新内容见 [CHANGELOG](CHANGELOG.md)。
 
-新增 [WireGuard 设备管理](#wireguard)。所有协议自动分配监听端口时都遵循入口的[端口规则](#自动分配监听端口)。
+新增[原生 tsudoku](#原生-tsudoku)，通过主菜单第 20 项或 `nobrand tsudoku` 管理。所有协议自动分配监听端口时都遵循入口的[端口规则](#自动分配监听端口)。
 
 ## 重要升级说明：v3.x → v4.x
 
@@ -32,6 +32,7 @@
 | VLESS Encryption + FinalMask/Sudoku | Splicore 原生 TCP；新建默认 mlkem768 + random + 1rtt |
 | SOCKS5 | 原生 TCP CONNECT，UDP ASSOCIATE 可选，强制 RFC 1929 用户名密码认证 |
 | Shadowsocks 2022 | 每个节点独立密钥；同端口 TCP + UDP（默认）或仅 TCP，不提供 AEAD 2017 |
+| tsudoku/1（实验性） | 独立原生协议，支持 tsumux、QUIC、HTTPHT 和多用户限速 |
 | WireGuard | Splicore 用户态 UDP 节点，每台设备独立 Peer，可单独停用、轮换密钥和导出配置 |
 | SSH Tunnel | 系统 OpenSSH 策略与账号 |
 | Port Forward | Realm / nftables |
@@ -40,11 +41,11 @@ Mieru 流量伪装、低熵、配额、到期、tc 限速及独立 Mita 版本�
 
 ## 安装和管理
 
-下载并校验 v4.6.0 安装器，然后启动菜单。
+下载并校验 v4.7.0 安装器，然后启动菜单。
 
 ```bash
-curl -fLO https://raw.githubusercontent.com/ike-sh/NoBrand-OneClick/refs/tags/v4.6.0/install-nobrand.sh &&
-echo '4cd3dd87af6b37aa522b2c3c62fde4eac3328d392bd5f2adf22e45046cbddef2  install-nobrand.sh' | sha256sum -c - &&
+curl -fLO https://raw.githubusercontent.com/ike-sh/NoBrand-OneClick/refs/tags/v4.7.0/install-nobrand.sh &&
+echo '844c5cebdb7ce11aeacfc0701e291cb318e2982df224b6f1f30ccbfdac75c3d6  install-nobrand.sh' | sha256sum -c - &&
 sudo bash install-nobrand.sh
 ```
 
@@ -52,7 +53,7 @@ sudo bash install-nobrand.sh
 
 Alpine Linux 请先安装 `bash` 与 `curl`，然后以 root 身份执行 `bash install-nobrand.sh`。
 
-以下示例使用 v4.6.0 管理器。
+以下示例使用 v4.7.0 管理器。
 
 ```bash
 # 也可先安装管理命令
@@ -96,13 +97,47 @@ sudo nobrand uninstall
 
 ### 自动分配监听端口
 
-省略监听端口时，Mieru、Snell、Hysteria2、TUIC、两种 VLESS、SOCKS5、SS2022、WireGuard 和端口转发都从当前入口的端口段中选取空闲端口。默认用本机出口 IPv4 的末段乘以 100，再加 1 到 99。例如末段为 `.36` 时，自动分配范围是 `3601–3699`，保留 `3600`。指定自定义端口段时以该段为准。
+省略监听端口时，Mieru、Snell、Hysteria2、TUIC、两种 VLESS、SOCKS5、SS2022、WireGuard、tsudoku 和端口转发都从当前入口的端口段中选取空闲端口。默认用本机出口 IPv4 的末段乘以 100，再加 1 到 99。例如末段为 `.36` 时，自动分配范围是 `3601–3699`，保留 `3600`。指定自定义端口段时以该段为准。
 
 - Mieru BOTH 使用连续的两个端口，TCP 和 UDP 都必须落在段内。上例中 TCP 最大为 3698，UDP 为 3699。
-- Snell v5、启用 UDP 的 SS2022 和双协议端口转发使用同一端口号，同时检查 TCP 和 UDP。
+- Snell v5、启用 UDP 的 SS2022、默认模式的 tsudoku 和双协议端口转发使用同一端口号，同时检查 TCP 和 UDP。
 - 无法计算范围、入口只允许手动指定或端口段已满时，自动分配会停止。可以手动指定范围外的空闲端口，仍需避开保留端口和已有监听。代理协议使用 `--port`，端口转发使用 `--listen-port`。
 
 这些规则适用于新分配的服务监听端口。已有节点和客户端展示端口保持原值。SSH Tunnel 复用系统 SSH 服务，SOCKS5 的公网 UDP 中继范围需单独指定。
+
+### 原生 tsudoku
+
+主菜单第 20 项使用 Splicore 的实验性 [tsudoku/1 协议](https://github.com/ike-sh/Splicore/blob/v0.8.0/docs/protocol/TSUDOKU.md)，兼容上游 v2.0.0。原有第 6 项 VLESS + FinalMask Sudoku 的命令、配置和客户端格式保持不变。
+
+```bash
+# 替换为实际入口地址。省略 --port 时按入口规则自动分配。
+sudo nobrand tsudoku install --name office --user phone --advertise-host entry.example -y
+sudo nobrand tsudoku user add --name office --user laptop --bandwidth 100,20
+sudo nobrand tsudoku status --name office
+```
+
+| 安装选项 | 服务端监听 | 传输方式 |
+|---|---|---|
+| `--udp on`（默认） | 同一号码的 TCP 和 UDP 均需空闲 | TCP 走 tsumux，UDP 走 QUIC |
+| `--udp off` | 仅 TCP | TCP 和 UDP 数据均走 tsumux |
+| `--udp force` | 仅 UDP | TCP 和 UDP 数据均走 QUIC |
+
+**请立即私下保存 `client_uri`。** 安装、添加用户或轮换密钥时，默认由 Splicore 生成独立客户端身份。包含客户端私钥的 `sudoku://` 链接仅在该次操作成功后显示一次。管理器保存服务端身份和用户公开凭据，无法从状态或备份重建原链接。丢失链接时，用 `user rotate` 重新生成并在对应设备导入。
+
+如需让客户端私钥始终留在设备上，可在安装、添加或轮换时用 `--credential-file /root/phone.credential` 登记客户端通过 `splicore tsudoku keygen` 生成的公开 `credential` 字段。文件中只放该字段的值。此时脚本返回服务器公钥、展示端点和传输模式，由客户端保管自己的私钥并配置连接。请勿传入完整身份文件或分享链接。
+
+```bash
+sudo nobrand tsudoku user list --name office
+sudo nobrand tsudoku user disable --name office --user laptop
+sudo nobrand tsudoku user enable --name office --user laptop
+sudo nobrand tsudoku user bandwidth --name office --user laptop --bandwidth 50,10
+sudo nobrand tsudoku user rotate --name office --user phone
+sudo nobrand tsudoku user remove --name office --user laptop
+```
+
+每个节点最多登记 128 个用户，含已禁用用户。限速按下行、上行顺序填写，单位为 Mbit/s，`0,0` 取消限制。运行中可单独修改用户，禁用、移除、换钥或修改限速会中断该用户的会话。为保证整代重建，脚本要求保留至少一条用户记录。可禁用最后一名用户，或删除节点。
+
+安装时可选 `--httpht https://entry.example/path`，源站需使用 `on` 或 `off`。HTTPS 需要自行配置可信的 TLS 前端。展示地址和端口应指向客户端实际连接的入口。修改监听或展示端点后，请同步更新客户端。节点级操作可能短暂重启共享服务。
 
 ### WireGuard
 
@@ -176,11 +211,11 @@ REALITY 目标是一个仅监听回环的原生 guard。guard 只将允许的 co
 
 旧 Xray/Mita 等多内核部署 → 新架构：**不支持自动原地迁移**。新版只读检测并拒绝，不转换或删除旧节点、凭据、服务或防火墙。使用匹配的旧安装器导出、备份并处理旧部署；第三方软件不被接管。
 
-**从 v4.3.0、v4.4.0、v4.4.1 或 v4.5.0 升级到 v4.6.0** 时，管理器和内核需要分别更新。已有 Snell 节点保留原 PSK，客户端无需重新配置。
+**从 v4.3.0、v4.4.0、v4.4.1、v4.5.0 或 v4.6.0 升级到 v4.7.0** 时，管理器和内核需要分别更新。已有 Snell 节点保留原 PSK，客户端无需重新配置。
 
-1. 先用旧管理器执行 `sudo nobrand backup create /root/nobrand-pre46.tar.gz`，私下保存备份。保留原数据库、配套的提交见证文件、引导配置和 Vault 主密钥。
-2. 按上文下载并校验 v4.6.0 安装器，执行 `sudo bash install-nobrand.sh manager upgrade`。
-3. 执行 `sudo nobrand runtime upgrade`，将 Splicore 从 v0.6.7 或 v0.6.9 升至 v0.7.1。升级期间不要同时修改节点。完成后用 `sudo nobrand runtime status` 核对版本。
+1. 先用旧管理器执行 `sudo nobrand backup create /root/nobrand-pre47.tar.gz`，私下保存备份。保留原数据库、配套的提交见证文件、引导配置和 Vault 主密钥。
+2. 按上文下载并校验 v4.7.0 安装器，执行 `sudo bash install-nobrand.sh manager upgrade`。
+3. 执行 `sudo nobrand runtime upgrade`，将 Splicore 从 v0.6.7、v0.6.9 或 v0.7.1 升至 v0.8.0。升级期间不要同时修改节点。完成后用 `sudo nobrand runtime status` 核对版本。
 
 **从 v4.2.0 原生部署升级**时，先按前两步备份并更新管理器。若旧库尚未建立 Commit Witness，管理员核对并明确接受当前数据库内容后，第三步改用 `sudo nobrand runtime upgrade --acknowledge-current-state`。首次基线只在停服后的候选副本上建立，无法证明此前提交的完整性。遇到待提交、损坏或不匹配的见证文件时，请保留现场，不要删除或覆盖文件。
 

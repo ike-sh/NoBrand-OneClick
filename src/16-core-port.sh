@@ -226,13 +226,16 @@ if primary:
         doc = node["document"]
         protocol = node["protocol"]
         transport = doc["settings"]["transport"] if protocol == "mieru" else "TCP" if protocol in ("snell", "ss2022", "socks5", "vless-reality", "vless-sudoku") else "UDP"
+        if protocol == "tsudoku":
+            transport = "UDP" if doc["settings"]["udp"] == "force" else "TCP"
         emit(protocol + ":" + node["id"], transport, doc["listener"]["port"],
              doc["display_endpoint"]["host"], doc["display_endpoint"]["port"])
         if protocol == "snell" and doc["settings"].get("version") == 5:
             # Splicore binds a v5 auxiliary UDP socket even with QUIC Proxy off.
             # It is a local reservation, not an advertised UDP endpoint.
             emit("splicore-aux:" + node["id"], "UDP", doc["listener"]["port"])
-        if protocol == "ss2022" and doc["settings"]["udp"]:
+        if ((protocol == "ss2022" and doc["settings"]["udp"]) or
+                (protocol == "tsudoku" and doc["settings"]["udp"] == "on")):
             emit(protocol + ":" + node["id"], "UDP", doc["listener"]["port"],
                  doc["display_endpoint"]["host"], doc["display_endpoint"]["port"])
         if protocol == "socks5" and doc["settings"].get("udp") is True:

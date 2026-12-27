@@ -9,13 +9,14 @@ python3 "$TEST_ROOT/tests/helpers/test_splicore_runtime.py"
 python3 "$TEST_ROOT/tests/helpers/test_protocols_v43.py"
 python3 "$TEST_ROOT/tests/helpers/test_snell_v6_psk.py"
 python3 "$TEST_ROOT/tests/helpers/test_wireguard.py"
+python3 "$TEST_ROOT/tests/helpers/test_tsudoku.py"
 # Copy the distribution alone: embedded Python/manifest must work without src/.
 source "$TEST_ROOT/tests/testlib.sh"
 workspace="$(mktemp -d)"
 trap 'rm -rf -- "$workspace" "$runtime_system_root"' EXIT
 cp "$TEST_ROOT/dist/install-nobrand.sh" "$workspace/installer.sh"
 output="$(bash "$workspace/installer.sh" runtime capabilities)"
-assert_contains "$output" 'v0.7.1' 'standalone public pin'
+assert_contains "$output" 'v0.8.0' 'standalone public pin'
 assert_contains "$output" 'requires_external_xray' 'explicit native Sudoku capability'
 source_installer
 nb_splicore_protocol() { printf 'primary:%s:%s\n' "$1" "$2"; }

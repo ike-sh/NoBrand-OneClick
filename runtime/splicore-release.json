@@ -1,10 +1,10 @@
 {
   "repository": "ike-sh/Splicore",
-  "version": "v0.7.1",
-  "commit": "9a1347c922c208245cefba58a20b07427c7590a5",
+  "version": "v0.8.0",
+  "commit": "12210a61d74ff660fd535d834bf2e06e8e3cc959",
   "checksum_asset": "SHA256SUMS",
-  "checksum_sha256": "d6484105f484f15d42f9b13dcaba07936ac390709e83e1e8f9acea8de9eba86c",
-  "qualification": "Official Splicore v0.7.1",
+  "checksum_sha256": "735f2462ae9cd90b8ef974503c45b8647aaea1f887998e1b9ab62ef7773a0038",
+  "qualification": "Official Splicore v0.8.0",
   "commit_witness": true,
   "rollback_releases": {
     "v0.4.0": {
@@ -38,6 +38,40 @@
           "name": "splicore-v0.5.0-linux-arm64.tar.gz",
           "sha256": "c71c27dfa87c6bb55242b4be955a32fc4a9795c600f7bee73fcba3e43a4082f8",
           "binary_sha256": "21a38d8cb80270f67f34be32ff07816fcdecd2e4756817e4c98e4f99b8cfcedc"
+        }
+      },
+      "purpose": "Verify existing pre-upgrade snapshots only; never used for new downloads"
+    },
+    "v0.7.1": {
+      "version": "v0.7.1",
+      "commit": "9a1347c922c208245cefba58a20b07427c7590a5",
+      "commit_witness": true,
+      "vless_encryption": true,
+      "capabilities": {
+        "snell": {
+          "managed": true,
+          "versions": [
+            4,
+            5,
+            6
+          ]
+        },
+        "socks5": {
+          "managed": true
+        },
+        "ss2022": {
+          "managed": true
+        },
+        "wireguard": {
+          "managed": true
+        }
+      },
+      "assets": {
+        "amd64": {
+          "name": "splicore-v0.7.1-linux-amd64.tar.gz",
+          "sha256": "f29bde002ad1603574ed43ea35f3e0f9c69c9446292b6ee357c0326393cfb07a",
+          "binary_sha256": "bccfca976386fff30cc8c507047db901d1b5ebb885dae4581b2a655d9e10d4af",
+          "qualification": "Official release"
         }
       },
       "purpose": "Verify existing pre-upgrade snapshots only; never used for new downloads"
@@ -140,6 +174,15 @@
     }
   },
   "capabilities": {
+    "tsudoku": {
+      "managed": true,
+      "protocol_key": "tsudoku/1/base",
+      "qualification": "Experimental native tsudoku v2.0.0",
+      "udp_modes": ["on", "off", "force"],
+      "max_users": 128,
+      "httpht": true,
+      "live_user_management": true
+    },
     "wireguard": {
       "managed": true,
       "backend": "userspace",
@@ -209,12 +252,12 @@
   },
   "assets": {
     "amd64": {
-      "name": "splicore-v0.7.1-linux-amd64.tar.gz",
-      "sha256": "f29bde002ad1603574ed43ea35f3e0f9c69c9446292b6ee357c0326393cfb07a",
-      "binary_sha256": "bccfca976386fff30cc8c507047db901d1b5ebb885dae4581b2a655d9e10d4af",
+      "name": "splicore-v0.8.0-linux-amd64.tar.gz",
+      "sha256": "be41dd82c88e2d759f6307175c1d34e67ba4235ca574bab862a6d8f3096337db",
+      "binary_sha256": "fdba37ca120cc02164809d21cc8d36ac803e142e7b4d88dd0ef972abcff48abe",
       "qualification": "Official release"
     }
   },
   "manifest_asset": "RELEASE_MANIFEST.json",
-  "manifest_sha256": "eba0cfca7dd6fdb58ca01a793b06b261b70ef793d2972fe1538c9d4adc2583f2"
+  "manifest_sha256": "db15dd197fa2048275dbde953120a10b3e1c6d4c30932a60e8661a69cdf88bf2"
 }

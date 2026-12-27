@@ -48,6 +48,11 @@ if "wg_manage" not in globals():
     exec(compile(_wg_source.read_bytes(), str(_wg_source), "exec"))
 
 
+if "ts_manage" not in globals():
+    _ts_source = Path(__file__).with_name("tsudoku.py")
+    exec(compile(_ts_source.read_bytes(), str(_ts_source), "exec"))
+
+
 class Failure(Exception):
     def __init__(self, category, detail):
         self.category = category
@@ -65,7 +70,7 @@ Recommended:
 4. Import/use the newly generated client profiles."""
 
 TCP_PROTOCOLS = {"snell", "ss2022", "socks5", "vless-reality", "vless-sudoku"}
-PORT_EDIT_PROTOCOLS = {"wireguard", "mieru", "snell", "socks5", "ss2022"}
+PORT_EDIT_PROTOCOLS = {"tsudoku", "wireguard", "mieru", "snell", "socks5", "ss2022"}
 SS2022_DEFAULT_METHOD = "2022-blake3-aes-128-gcm"
 SS2022_KEY_BYTES = {SS2022_DEFAULT_METHOD: 16, "2022-blake3-aes-256-gcm": 32,
                     "2022-blake3-chacha20-poly1305": 32}
@@ -651,6 +656,8 @@ def guard_mutations(desired):
 
 def listener_transport(node):
     protocol = node["protocol"]
+    if protocol == "tsudoku":
+        return ts_transports(node["document"]["settings"].get("udp"))[0]
     if protocol == "mieru":
         return node["document"]["settings"].get("transport")
     return "tcp" if protocol in TCP_PROTOCOLS else "udp"
@@ -713,7 +720,7 @@ def ss2022_udp_request(env, default=None):
 
 
 def ss2022_check(doc):
-    # v0.7.1's managed Shadowsocks codec takes users[].key (not password
+    # v0.8.0's managed Shadowsocks codec takes users[].key (not password
     # or server_key). No SIP023 identity chains or separate server secrets.
     require(isinstance(doc, dict) and doc.keys() <= {"schema", "name", "listener", "display_endpoint", "settings", "users"},
             "CONFIG_INVALID", "unsupported SS2022 creation fields")
@@ -727,6 +734,8 @@ def ss2022_check(doc):
 
 
 def client_transports(node):
+    if node["protocol"] == "tsudoku":
+        return set(ts_transports(node["document"]["settings"].get("udp")))
     if node["protocol"] == "ss2022" and node["document"]["settings"]["udp"]:
         return {"tcp", "udp"}
     return {listener_transport(node)}
@@ -741,6 +750,8 @@ def listener_summary(node):
     if node["protocol"] == "socks5":
         relay = socks5_relay(doc)
         result.update(udp=relay is not None, udp_relay=relay)
+    elif node["protocol"] == "tsudoku":
+        result.update(udp=doc["settings"]["udp"], transports=sorted(client_transports(node)))
     elif node["protocol"] == "ss2022":
         result.update(method=doc["settings"]["method"], udp=doc["settings"]["udp"],
                       transports=sorted(client_transports(node)))
@@ -879,7 +890,8 @@ def node_bindings(node):
     yield listener_transport(node), listener["host"], listener["port"], False
     # The v5 engine also binds a UDP socket, despite exposing a single TCP
     # listener in the managed API. Reserve it; do not open it in the firewall.
-    if (node["protocol"] == "ss2022" and doc["settings"]["udp"] or
+    if (node["protocol"] == "tsudoku" and doc["settings"]["udp"] == "on" or
+            node["protocol"] == "ss2022" and doc["settings"]["udp"] or
             node["protocol"] == "snell" and doc["settings"]["version"] == 5):
         yield "udp", listener["host"], listener["port"], False
     if node["protocol"] == "socks5":
@@ -947,7 +959,9 @@ def render(desired, validate_tls=True):
                     "CONFIG_INVALID", "invalid display port policy")
         settings = document.get("settings", {})
         transport = listener_transport(node)
-        if protocol == "wireguard":
+        if protocol == "tsudoku":
+            ts_document(node, document)
+        elif protocol == "wireguard":
             wg_check(node)
         elif protocol == "mieru":
             keys(settings, {"transport", "mtu", "multiplex"}, "Mieru settings")
@@ -974,7 +988,7 @@ def render(desired, validate_tls=True):
                 tls_check(settings.get("tls", {}))
         if protocol == "ss2022":
             document["users"][0]["account_name"] = "nb-" + name + "-0"
-        elif protocol not in ("snell", "wireguard"):
+        elif protocol not in ("snell", "wireguard", "tsudoku"):
             users = document.get("users")
             require(isinstance(users, list) and 1 <= len(users) <= (1 if protocol == "socks5" else 16),
                     "CONFIG_INVALID", "invalid managed user count")
@@ -991,8 +1005,9 @@ def render(desired, validate_tls=True):
         for network in client_transports(node):
             host = str(endpoint_ip(endpoint["host"]) or endpoint["host"].lower())
             owners = display_owners.setdefault((network, host, endpoint["port"]), set())
-            require(not owners or (protocol not in ("ss2022", "wireguard") and not owners.intersection({"ss2022", "wireguard"})),
-                    "PORT_CONFLICT", "SS2022 or WireGuard client endpoint overlaps another managed node")
+            require(not owners or (protocol not in ("ss2022", "wireguard", "tsudoku")
+                                   and not owners.intersection({"ss2022", "wireguard", "tsudoku"})),
+                    "PORT_CONFLICT", "SS2022, WireGuard or tsudoku client endpoint overlaps another managed node")
             owners.add(protocol)
         for socket_transport, host, port, relay in node_bindings(node):
             if port == 0:
@@ -1033,8 +1048,9 @@ def redacted_plan(desired):
     for node in desired["nodes"]:
         try:
             documents = render(dict(empty(), nodes=[node]))
-            if node["protocol"] == "wireguard":
+            if node["protocol"] in ("wireguard", "tsudoku"):
                 nodes.append(listener_summary(node))
+                continue
             nodes.extend({"id": name, "protocol": protocol, "listener": doc["listener"]}
                          for name, protocol, doc in documents)
         except Failure as exc:
@@ -1452,6 +1468,8 @@ class Runtime:
             self.validate_transaction(tx)
             result["generation"] = {key: tx.get(key) for key in ("phase", "candidate", "old", "error_code", "failed_phase")}
         current = self.target(self.current) if self.current.is_symlink() else None
+        if current and (current / "tsudoku-pending.json").exists():
+            result["tsudoku"] = {"pending": True, "recovery": "check committed binding revisions"}
         if current and (current / "wg-pending.json").exists():
             result["wireguard"] = {"pending": True, "recovery": "check the managed endpoint revision"}
         return result
@@ -1553,6 +1571,10 @@ class Runtime:
             if protocol and node["protocol"] != protocol:
                 continue
             doc = node["document"]
+            if node["protocol"] == "tsudoku":
+                if node["enabled"] and not endpoint_ip(doc["listener"]["host"]).is_loopback:
+                    pairs.update(t.upper() + "|" + str(doc["listener"]["port"]) for t in client_transports(node))
+                continue
             if node["protocol"] == "wireguard" and (not node["enabled"] or not any(p["enabled"] for p in wg_peers(node))):
                 continue
             if node["protocol"] == "snell" and not node.get("enabled", True):
@@ -1676,7 +1698,7 @@ class Runtime:
         caps = release.get('capabilities', {})
         for node in graph['nodes']:
             kind = node['protocol']
-            if kind in ('socks5', 'ss2022', 'wireguard'):
+            if kind in ('socks5', 'ss2022', 'wireguard', 'tsudoku'):
                 require(caps.get(kind, {}).get('managed'), 'STATE_VERSION_UNSUPPORTED',
                         'Splicore ' + release['version'] + ' cannot run the configured ' + kind.upper() + ' nodes; snapshots retained')
             if kind == 'snell':
@@ -1824,15 +1846,15 @@ class Runtime:
                                restore_db=db if self.adapter != 'fixture' else None, acknowledge=acknowledge)
 
     def service_firewall_pairs(self, graph):
-        return set().union(*(self.firewall_pairs(graph, p) for p in ("snell", "socks5", "ss2022", "wireguard")))
+        return set().union(*(self.firewall_pairs(graph, p) for p in ("snell", "socks5", "ss2022", "wireguard", "tsudoku")))
 
     def start(self, restart=False):
         with self.locked():
-            # An interrupted peer edit may need the service to come back
+            # An interrupted user or peer edit may need the service to come back
             # before its committed revision can be read. Only explicit start
             # and restart may bring up an inactive service for this purpose.
             current = self.target(self.current)
-            if current and (current / "wg-pending.json").exists():
+            if current and any((current / name).exists() for name in ("wg-pending.json", "tsudoku-pending.json")):
                 self.verify_generation_state(current)
                 service = Service(self.adapter, current, self.fixture)
                 if not service.call("active", ok=False):
@@ -1898,7 +1920,7 @@ class Runtime:
                 try:
                     with tarfile.open(temporary, "w:gz") as archive:
                         if unified:
-                            text = ("project=NoBrand-OneClick\nversion=" + os.environ.get("SCRIPT_VERSION", "4.6.0")
+                            text = ("project=NoBrand-OneClick\nversion=" + os.environ.get("SCRIPT_VERSION", "4.7.0")
                                     + "\nschema_version=3\nownership=nobrand-v3\ncontents=state,config\n")
                             info = tarfile.TarInfo("manifest.txt")
                             info.size, info.mode = len(text.encode()), 0o600
@@ -2062,6 +2084,8 @@ class Runtime:
 
     def protocol(self, protocol, operation, selector="", artifacts=None, proxy="", preview=False):
         self.refuse_legacy()
+        if protocol == "tsudoku":
+            return ts_manage(self, operation, selector, artifacts, proxy, preview)
         if protocol == "wireguard":
             return wg_manage(self, operation, selector, artifacts, proxy, preview)
         created_tls = None
@@ -2465,7 +2489,10 @@ class Runtime:
         command([binary, "validate", generation / "bootstrap.yaml"])
         for name, protocol, document in documents:
             path = generation / "documents" / (name + ".json")
-            save(path, document)
+            if protocol == "tsudoku":
+                ts_save_document(path, document)
+            else:
+                save(path, document)
             command([binary, "inbound", "validate", "--protocol", protocol, "--file", path])
         graph = load(generation / "desired.json")
         if self.adapter != "fixture" and (guard_mutations(graph) or wg_nodes(graph)):
@@ -2563,9 +2590,13 @@ class Runtime:
             result = command([binary, "inbound", "plan", "--protocol", protocol, "--config", bootstrap, "--file", path])
             atomic(plan, result.stdout)
             try:
-                command([binary, "inbound", "apply", "--protocol", protocol, "--config", bootstrap, "--file", path, "--plan", plan])
+                applied = command([binary, "inbound", "apply", "--protocol", protocol, "--config", bootstrap, "--file", path, "--plan", plan])
+                if protocol == "tsudoku":
+                    ts_record_created(ts_find(desired, name), json.loads(applied.stdout))
             finally:
                 remove_file(plan)
+        if ts_nodes(desired):
+            save(generation / "desired.json", desired)
         self.health(generation, documents, record=True)
         exports = {node["id"]: {"status": "adapter", "format": "xray-json", "client_version": "26.10.21",
                                "client_projection": "NoBrand adapter preserves VLESS Encryption and FinalMask Sudoku"}
@@ -2574,7 +2605,8 @@ class Runtime:
             save(generation / "export-status.json", exports)
 
     def health(self, generation, documents=None, record=False):
-        documents = documents if documents is not None else render(load(generation / "desired.json"))
+        graph = load(generation / "desired.json")
+        documents = documents if documents is not None else render(graph)
         result = command([generation / "splicore", "inbound", "list", "--config", generation / "bootstrap.yaml"], "HEALTH")
         items = json.loads(result.stdout)["items"] or []
         require(len(items) == len(documents) and all(i.get("health") == "healthy" for i in items), "HEALTH", "inbound health/count differs")
@@ -2584,12 +2616,17 @@ class Runtime:
         for name, protocol, document in documents:
             inbound = next(item["inbound"] for item in items if item["inbound"]["name"] == document["name"])
             listeners = inbound.get("listeners", [])
-            if protocol == "shadowsocks":
-                expected_networks = ["tcp", "udp"] if document["settings"]["udp"] else ["tcp"]
+            if protocol in ("shadowsocks", "tsudoku"):
+                if protocol == "tsudoku":
+                    expected_networks = ts_transports(document["settings"]["udp"])
+                    view = next(item for item in items if item["inbound"]["id"] == inbound["id"])
+                    require(ts_matches(ts_find(graph, name), view), "HEALTH", "tsudoku bindings differ from saved users")
+                else:
+                    expected_networks = ["tcp", "udp"] if document["settings"]["udp"] else ["tcp"]
                 require(len(listeners) == len(expected_networks) and
                         {entry.get("transport") for entry in listeners} == set(expected_networks) and
                         all(entry.get("endpoint") == document["listener"] for entry in listeners),
-                        "HEALTH", "SS2022 listener transports or endpoint differ")
+                        "HEALTH", protocol + " listener transports or endpoint differ")
             else:
                 require(len(listeners) == 1 and listeners[0]["endpoint"] == document["listener"],
                         "HEALTH", "listener identity differs")
@@ -2602,7 +2639,6 @@ class Runtime:
             mapping[name] = inbound["id"]
         if record:
             save(generation / "resource-map.json", mapping)
-        graph = load(generation / "desired.json")
         guards = guard_mutations(graph)
         endpoints = wg_nodes(graph)
         if guards or endpoints:
@@ -2705,7 +2741,9 @@ class Runtime:
                 time.sleep(0.1)
 
     def recover(self):
-        wg_recover(self, self.target(self.current))
+        current = self.target(self.current)
+        wg_recover(self, current)
+        ts_recover(self, current)
         if not self.transaction.exists():
             return {"recovery": "not-needed"}
         tx = load(self.transaction)
@@ -2717,7 +2755,8 @@ class Runtime:
         return {"recovery": load(self.transaction)["phase"]}
 
     def deploy(self, desired, artifacts=None, proxy="", force=False, probe=False, key_material=None, expected_generation=None,
-               new_encryption_nodes=(), recheck_listener_ids=(), restore_db=None, acknowledge=False, expected_wg=None):
+               new_encryption_nodes=(), recheck_listener_ids=(), restore_db=None, acknowledge=False, expected_wg=None,
+               expected_ts=None, ts_request=None):
         install_arch()
         self.refuse_legacy()
         self.safe()
@@ -2742,11 +2781,16 @@ class Runtime:
             # Hot peer edits leave the generation ID unchanged. Reject a stale
             # graph collected before a concurrent rotation, removal or disable.
             if old and restore_db is None and key_material is None:
+                require(ts_nodes(before) == (ts_nodes(desired) if expected_ts is None else expected_ts),
+                        "STATE_CHANGED", "tsudoku users changed, reload before applying")
                 require(wg_nodes(before) == (wg_nodes(desired) if expected_wg is None else expected_wg),
                         "STATE_CHANGED", "WireGuard configuration changed, reload before applying")
             self.check_external_ports(desired, before, recheck_listener_ids)
             self.port_preflight(desired, old)
             old_ids = {node["id"] for node in before["nodes"]}
+            if ts_request is not None:
+                require(ts_request["id"] not in old_ids and ts_find(desired, ts_request["id"])["enabled"],
+                        "CONFIG_INVALID", "refuse to replace existing tsudoku identity")
             encrypt_ids = set(new_encryption_nodes)
             require(not encrypt_ids.intersection(old_ids)
                     and encrypt_ids <= {node["id"] for node in desired["nodes"] if node["protocol"] == "vless-sudoku"},
@@ -2792,7 +2836,8 @@ class Runtime:
                       "registry_backup": (self.state / "state.json").read_text() if (self.state / "state.json").exists() else None,
                       "registry_created": not (self.state / "state.json").exists(), "opened_ports": []}
                 self.checkpoint(tx, "PREPARING")
-                save(generation / "desired.json", desired)
+                if ts_request is None:
+                    save(generation / "desired.json", desired)
                 if old and not artifacts and old_version == RELEASE["version"]:
                     metadata = self.verify_installed_binary(old)
                     atomic(generation / "splicore", (old / "splicore").read_bytes(), 0o700)
@@ -2800,6 +2845,8 @@ class Runtime:
                 else:
                     metadata = artifact(generation / "splicore", artifacts, proxy)
                 save(generation / "artifact.json", metadata)
+                if ts_request is not None:
+                    ts_initialize(generation / "splicore", ts_find(desired, ts_request["id"]), ts_request)
                 for node in desired["nodes"]:
                     if node["id"] in encrypt_ids:
                         require(sudoku_encryption(node) == "none", "CONFIG_INVALID", "refuse to overwrite existing VLESS encryption")
@@ -2957,7 +3004,7 @@ def main(argv=None):
             # public projection even when explicitly rendering configuration.
             result = {"documents": [{"id": name, "protocol": protocol,
                                       "document": {k: v for k, v in doc.items()
-                                                   if k not in ("server_secret", "psk") and (protocol not in ("socks5", "shadowsocks") or k != "users")}}
+                                                   if k not in ("server_secret", "psk", "private_key") and (protocol not in ("socks5", "shadowsocks", "tsudoku") or k != "users")}}
                                      for name, protocol, doc in render(desired)]} if args.action == "render" else redacted_plan(desired)
             if args.action == "plan" and result["blockers"]:
                 print(json.dumps(result, indent=2))

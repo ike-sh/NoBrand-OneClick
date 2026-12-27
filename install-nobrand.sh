@@ -10,11 +10,11 @@ import json
 RELEASE = json.loads(r'''
 {
   "repository": "ike-sh/Splicore",
-  "version": "v0.7.1",
-  "commit": "9a1347c922c208245cefba58a20b07427c7590a5",
+  "version": "v0.8.0",
+  "commit": "12210a61d74ff660fd535d834bf2e06e8e3cc959",
   "checksum_asset": "SHA256SUMS",
-  "checksum_sha256": "d6484105f484f15d42f9b13dcaba07936ac390709e83e1e8f9acea8de9eba86c",
-  "qualification": "Official Splicore v0.7.1",
+  "checksum_sha256": "735f2462ae9cd90b8ef974503c45b8647aaea1f887998e1b9ab62ef7773a0038",
+  "qualification": "Official Splicore v0.8.0",
   "commit_witness": true,
   "rollback_releases": {
     "v0.4.0": {
@@ -48,6 +48,40 @@ RELEASE = json.loads(r'''
           "name": "splicore-v0.5.0-linux-arm64.tar.gz",
           "sha256": "c71c27dfa87c6bb55242b4be955a32fc4a9795c600f7bee73fcba3e43a4082f8",
           "binary_sha256": "21a38d8cb80270f67f34be32ff07816fcdecd2e4756817e4c98e4f99b8cfcedc"
+        }
+      },
+      "purpose": "Verify existing pre-upgrade snapshots only; never used for new downloads"
+    },
+    "v0.7.1": {
+      "version": "v0.7.1",
+      "commit": "9a1347c922c208245cefba58a20b07427c7590a5",
+      "commit_witness": true,
+      "vless_encryption": true,
+      "capabilities": {
+        "snell": {
+          "managed": true,
+          "versions": [
+            4,
+            5,
+            6
+          ]
+        },
+        "socks5": {
+          "managed": true
+        },
+        "ss2022": {
+          "managed": true
+        },
+        "wireguard": {
+          "managed": true
+        }
+      },
+      "assets": {
+        "amd64": {
+          "name": "splicore-v0.7.1-linux-amd64.tar.gz",
+          "sha256": "f29bde002ad1603574ed43ea35f3e0f9c69c9446292b6ee357c0326393cfb07a",
+          "binary_sha256": "bccfca976386fff30cc8c507047db901d1b5ebb885dae4581b2a655d9e10d4af",
+          "qualification": "Official release"
         }
       },
       "purpose": "Verify existing pre-upgrade snapshots only; never used for new downloads"
@@ -150,6 +184,15 @@ RELEASE = json.loads(r'''
     }
   },
   "capabilities": {
+    "tsudoku": {
+      "managed": true,
+      "protocol_key": "tsudoku/1/base",
+      "qualification": "Experimental native tsudoku v2.0.0",
+      "udp_modes": ["on", "off", "force"],
+      "max_users": 128,
+      "httpht": true,
+      "live_user_management": true
+    },
     "wireguard": {
       "managed": true,
       "backend": "userspace",
@@ -219,14 +262,14 @@ RELEASE = json.loads(r'''
   },
   "assets": {
     "amd64": {
-      "name": "splicore-v0.7.1-linux-amd64.tar.gz",
-      "sha256": "f29bde002ad1603574ed43ea35f3e0f9c69c9446292b6ee357c0326393cfb07a",
-      "binary_sha256": "bccfca976386fff30cc8c507047db901d1b5ebb885dae4581b2a655d9e10d4af",
+      "name": "splicore-v0.8.0-linux-amd64.tar.gz",
+      "sha256": "be41dd82c88e2d759f6307175c1d34e67ba4235ca574bab862a6d8f3096337db",
+      "binary_sha256": "fdba37ca120cc02164809d21cc8d36ac803e142e7b4d88dd0ef972abcff48abe",
       "qualification": "Official release"
     }
   },
   "manifest_asset": "RELEASE_MANIFEST.json",
-  "manifest_sha256": "eba0cfca7dd6fdb58ca01a793b06b261b70ef793d2972fe1538c9d4adc2583f2"
+  "manifest_sha256": "db15dd197fa2048275dbde953120a10b3e1c6d4c30932a60e8661a69cdf88bf2"
 }
 ''')
 LAUNCHER = r'''
@@ -941,6 +984,398 @@ def wg_manage(runtime, operation, selector, artifacts, proxy, preview):
             return wg_client(node, peer, fmt)
         return wg_report(node, wg_call(current, "status", tag))
 
+"""NoBrand adapter for Splicore's native tsudoku/1 inbound.
+
+Loaded in the runtime namespace. Identity generation and link encoding belong
+to the pinned Core. A generated client link is returned once, never persisted.
+"""
+
+
+def ts_nodes(graph):
+    return [n for n in graph["nodes"] if n["protocol"] == "tsudoku"]
+
+
+def ts_transports(mode):
+    require(mode in ("on", "off", "force"), "CONFIG_INVALID", "tsudoku --udp on|off|force")
+    return {"on": ("tcp", "udp"), "off": ("tcp",), "force": ("udp",)}[mode]
+
+
+def ts_label(value):
+    require(isinstance(value, str) and value and value.strip() == value and value.isprintable()
+            and not value.startswith("-") and "|" not in value and len(value.encode()) <= 48,
+            "CONFIG_INVALID", "invalid tsudoku node or user name")
+    return value
+
+
+def ts_key(value, size):
+    require(isinstance(value, str) and len(value) == (size * 8 + 5) // 6
+            and re.fullmatch("[A-Za-z0-9_-]+", value), "CONFIG_INVALID", "invalid tsudoku key or credential")
+    raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    require(len(raw) == size and base64.urlsafe_b64encode(raw).decode().rstrip("=") == value
+            and any(raw[-32:]), "CONFIG_INVALID", "invalid tsudoku identity encoding")
+    return raw
+
+
+def ts_credential():
+    path = os.environ.get("TS_CREDENTIAL_FILE")
+    if not path:
+        return ""
+    # Accept only the raw public credential, never client identity JSON or a link.
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            require(stat.S_ISREG(os.fstat(stream.fileno()).st_mode), "CONFIG_INVALID", "use a regular credential file")
+            raw = stream.read(128)
+            require(len(raw) < 128, "CONFIG_INVALID", "credential file must contain only a public credential")
+            value = raw.decode("ascii").strip()
+    except (OSError, UnicodeError) as exc:
+        raise Failure("CONFIG_INVALID", "cannot read tsudoku public credential file") from exc
+    ts_key(value, 40)
+    return value
+
+
+def ts_bandwidth():
+    rates = (os.environ.get("TS_BANDWIDTH") or "0,0").split(",")
+    require(len(rates) == 2 and all(re.fullmatch(r"[0-9]{1,7}(?:\.[0-9]{1,6})?", r) and float(r) <= 1e6
+                                    for r in rates), "CONFIG_INVALID", "use --bandwidth DOWN,UP in Mbit/s (0 = unlimited)")
+    return [float(r) for r in rates]
+
+
+def ts_httpht(url, mode):
+    if not url:
+        return ""
+    from urllib.parse import urlsplit
+    try:
+        parsed = urlsplit(url)
+        valid = (mode != "force" and parsed.scheme in ("http", "https") and parsed.hostname
+                 and endpoint_host(parsed.hostname) and parsed.port != 0 and parsed.username is None
+                 and not parsed.netloc.endswith(":") and "?" not in url and "#" not in url
+                 and not re.search(r"%(?![0-9a-fA-F]{2})", url) and not any(c.isspace() for c in url)
+                 and len(url.encode()) <= 1024 and url.isprintable())
+    except ValueError:
+        valid = False
+    require(valid, "CONFIG_INVALID", "HTTPHT needs a public http(s) URL without credentials and --udp on or off")
+    return url
+
+
+def ts_account(node, user):
+    return "nb-" + node["id"] + "-" + user["account_name"]
+
+
+def ts_document(node, doc):
+    """Convert private manager intent into a strict native creation document."""
+    keys(doc, {"schema", "name", "listener", "display_endpoint", "server_secret", "settings", "users"}, "tsudoku")
+    secret, settings, users = doc.pop("server_secret", None), doc.get("settings"), doc.get("users")
+    keys(secret, {"private_key", "public_key"}, "tsudoku server identity")
+    for key in ("private_key", "public_key"):
+        ts_key(secret.get(key), 32)
+    doc["private_key"] = secret["private_key"]
+    keys(settings, {"udp", "httpht", "max_sessions", "max_streams", "enforce_bandwidth"}, "tsudoku settings")
+    ts_transports(settings.get("udp"))
+    client = node["client"]
+    ts_label(client.get("name"))
+    httpht = ts_httpht(client.get("httpht", ""), settings["udp"])
+    require(settings.get("httpht") is bool(httpht) and settings.get("enforce_bandwidth") is True
+            and type(settings.get("max_sessions")) is int and 1 <= settings["max_sessions"] <= 512
+            and type(settings.get("max_streams")) is int and 1 <= settings["max_streams"] <= 1024
+            and isinstance(users, list) and 1 <= len(users) <= 128, "CONFIG_INVALID", "invalid tsudoku settings or user count")
+    names, uids = set(), set()
+    for user in users:
+        keys(user, {"account_name", "key", "enabled", "bandwidth"}, "tsudoku user")
+        name = ts_label(user.get("account_name"))
+        uid = ts_key(user.get("key"), 40)[:8]
+        rates = user.get("bandwidth")
+        require(name not in names and uid not in uids and type(user.get("enabled")) is bool
+                and isinstance(rates, list) and len(rates) == 2
+                and all(type(r) in (int, float) and (r == 0 or 1e-6 <= r <= 1e6) for r in rates),
+                "CONFIG_INVALID", "duplicate or invalid tsudoku user or bandwidth")
+        names.add(name)
+        uids.add(uid)
+        user["account_name"] = ts_account(node, user)
+    return doc
+
+
+def ts_save_document(path, document):
+    # The public CLI caps creation input at 64 KiB, including JSON whitespace.
+    raw = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
+    require(len(raw) <= 65536, "CONFIG_INVALID", "tsudoku creation document exceeds 64 KiB")
+    atomic(path, raw)
+
+
+def ts_client(binary, node, name, supplied):
+    if supplied:
+        ts_key(supplied, 40)
+        return supplied, ""
+    doc = node["document"]
+    endpoint = doc["display_endpoint"]
+    host = endpoint["host"]
+    server = ("[" + host + "]" if ":" in host else host) + ":" + str(endpoint["port"])
+    args = [binary, "tsudoku", "client", "--server", server, "--server-key", doc["server_secret"]["public_key"],
+            "--udp", doc["settings"]["udp"], "--name", node["client"]["name"] + "-" + name]
+    if node["client"].get("httpht"):
+        args += ["--httpht", node["client"]["httpht"]]
+    data = json.loads(command(args, "TSUDOKU").stdout)
+    ts_key(data.get("credential"), 40)
+    uri = data.get("uri")
+    require(isinstance(uri, str) and uri.startswith(("sudoku://", "tsudoku://")) and uri.isprintable(),
+            "TSUDOKU", "core did not issue a usable tsudoku client link")
+    return data["credential"], uri
+
+
+def ts_initialize(binary, node, request):
+    # The provisional fields exist only for preflight. Replace both identities
+    # before writing any creation document or running a native validation.
+    data = json.loads(command([binary, "tsudoku", "keygen"], "TSUDOKU").stdout)
+    for k in ("private_key", "public_key"):
+        ts_key(data.get(k), 32)
+    doc = node["document"]
+    doc["server_secret"] = {k: data[k] for k in ("private_key", "public_key")}
+    user = doc["users"][0]
+    user["key"], request["uri"] = ts_client(binary, node, user["account_name"], request["credential"])
+
+
+def ts_install(graph, name):
+    env = os.environ
+    name = ts_label(name or "tsudoku-1")
+    require(not any(name in (n["id"], n["client"]["name"]) for n in ts_nodes(graph)),
+            "CONFIG_INVALID", "tsudoku node name already exists")
+    mode = env.get("TS_UDP") or "on"
+    ts_transports(mode)
+    httpht = ts_httpht(env.get("TS_HTTPHT", ""), mode)
+    host = env.get("ADVERTISE_HOST") or env.get("NOBRAND_SPLICORE_AUTO_HOST", "")
+    port = ts_port(env.get("PORT"))
+    endpoint = {"host": host, "port": ts_port(env.get("ADVERTISE_PORT") or str(port))}
+    policy = env.get("NOBRAND_SPLICORE_DISPLAY_PORT_POLICY") or ("custom" if env.get("ADVERTISE_PORT") else "follow-actual")
+    # No binary download, key generation or service change during dry-run.
+    def placeholder(size):
+        return base64.urlsafe_b64encode(bytes([1]) * size).decode().rstrip("=")
+    supplied = ts_credential()
+    user = {"account_name": ts_label(env.get("TS_USER") or "primary"), "enabled": True,
+            "bandwidth": ts_bandwidth(), "key": supplied or placeholder(40)}
+    doc = {"schema": 1, "listener": {"host": env.get("NOBRAND_SPLICORE_LISTEN") or "0.0.0.0", "port": port},
+           "display_endpoint": endpoint, "server_secret": {"private_key": placeholder(32), "public_key": placeholder(32)},
+           "settings": {"udp": mode, "httpht": bool(httpht), "enforce_bandwidth": True,
+                        "max_sessions": 128, "max_streams": 128}, "users": [user]}
+    node = {"id": "ts-" + uuid.uuid4().hex[:16], "protocol": "tsudoku", "enabled": True, "document": doc,
+            "ingress": {"profile_id": env.get("NOBRAND_SPLICORE_INGRESS_ID", "")},
+            "client": {"name": name, "display_port_policy": policy, "httpht": httpht}}
+    graph["nodes"].append(node)
+    return node, {"id": node["id"], "credential": supplied}
+
+
+def ts_port(value):
+    require(re.fullmatch("[0-9]{1,5}", value or "") and 1 <= int(value) <= 65535, "CONFIG_INVALID", "invalid tsudoku port")
+    return int(value)
+
+
+def ts_report(node, uri=""):
+    info = listener_summary(node)
+    doc = node["document"]
+    info.update(server_public_key=doc["server_secret"]["public_key"], httpht=node["client"].get("httpht", ""),
+                users=[{k: user[k] for k in ("account_name", "enabled", "bandwidth")} for user in doc["users"]])
+    if uri:
+        info.update(client_uri=uri, notice="请立即私下保存链接，包含客户端私钥，仅显示一次。 Save this private link now. It is shown once.")
+    return info
+
+
+def ts_binding(row):
+    revision = row.get("revision")
+    require(isinstance(revision, str) and re.fullmatch("[1-9][0-9]{0,18}", revision) and row.get("binding_id"),
+            "TSUDOKU", "core returned invalid tsudoku binding metadata")
+    return {"id": row["binding_id"], "revision": revision}
+
+
+def ts_record_created(node, created):
+    # The apply result preserves creation order. Later list calls sort by
+    # random binding ID, so positions in those replies cannot identify users.
+    users, rows = node["document"]["users"], created["bindings"]
+    require(len(rows) == len(users) and created.get("inbound_id"), "TSUDOKU", "incomplete binding result")
+    node["client"]["inbound_id"] = created["inbound_id"]
+    node["client"]["bindings"] = {u["account_name"]: ts_binding(r) for u, r in zip(users, rows)}
+
+
+def ts_matches(node, view):
+    users, client = node["document"]["users"], node["client"]
+    live = {r["binding_id"]: r for r in view.get("bindings") or []}
+    bindings = client.get("bindings", {})
+    if (view["inbound"]["id"] != client.get("inbound_id") or len(live) != len(users)
+            or set(live) != {b["id"] for b in bindings.values()} or len(bindings) != len(users)):
+        return False
+    for user in users:
+        ref = bindings.get(user["account_name"])
+        if not ref:
+            return False
+        row = live[ref["id"]]
+        if ts_binding(row) != ref or row["enabled"] != user["enabled"]:
+            return False
+        if user["enabled"] and ((row.get("bandwidth") or [0, 0]) != user["bandwidth"]
+                                or (any(user["bandwidth"]) and not row.get("policy_enforced"))):
+            return False
+    return True
+
+
+def ts_live(generation, node):
+    page = json.loads(command([generation / "splicore", "inbound", "list", "--config",
+                               generation / "bootstrap.yaml"], "TSUDOKU").stdout)
+    view = next((v for v in page["items"] if v["inbound"]["name"] == "nb-" + node["id"]), None)
+    require(view and view.get("health") == "healthy" and view["inbound"]["id"] == node["client"].get("inbound_id"),
+            "STATE_CHANGED", "tsudoku inbound missing or unhealthy")
+    revision = page.get("snapshot_revision")
+    require(isinstance(revision, str) and re.fullmatch("[1-9][0-9]{0,18}", revision),
+            "TSUDOKU", "invalid tsudoku snapshot revision")
+    return revision, view
+
+
+def ts_find(graph, selector):
+    found = [n for n in ts_nodes(graph) if selector in (n["id"], n["client"]["name"])]
+    require(len(found) == 1, "CONFIG_INVALID", "select one tsudoku node by name or ID")
+    return found[0]
+
+
+def ts_recover(runtime, generation):
+    if not generation or not (generation / "tsudoku-pending.json").exists():
+        return
+    path = generation / "tsudoku-pending.json"
+    tx = load(path)
+    runtime.verify_installed_binary(generation)
+    current = load(generation / "desired.json")
+    old, new = tx["before"], tx["after"]
+    node = ts_find(new, tx["id"])
+    previous = ts_find(old, tx["id"])
+    revision, view = ts_live(generation, previous)
+    if revision == tx["revision"] and ts_matches(previous, view):
+        require(current == old, "STATE_CHANGED", "stale tsudoku journal")
+    else:
+        refs = node["client"]["bindings"]
+        if tx["operation"] == "user-add":
+            known = {b["id"] for b in refs.values()}
+            added = [row for row in view["bindings"] if row["binding_id"] not in known]
+            require(len(added) == 1 and added[0]["revision"] == "1", "STATE_CHANGED", "ambiguous new tsudoku binding")
+            refs[tx["user"]] = ts_binding(added[0])
+        require(int(revision) == int(tx["revision"]) + 1 and current in (old, new) and ts_matches(node, view),
+                "STATE_CHANGED", "tsudoku commit diverged, retain the private journal")
+        document = copy.deepcopy(node["document"])
+        document["name"] = "nb-" + node["id"]
+        ts_save_document(generation / "documents" / (node["id"] + ".json"), ts_document(node, document))
+        save(generation / "desired.json", new)
+    remove_file(path)
+    sync_dir(generation)
+
+
+def ts_edit(runtime, generation, graph, node, operation):
+    require(node["enabled"], "CONFIG_INVALID", "start the tsudoku node before editing users")
+    revision, view = ts_live(generation, node)
+    require(ts_matches(node, view), "STATE_CHANGED", "tsudoku user revisions changed, reload first")
+    before = copy.deepcopy(graph)
+    name = ts_label(os.environ.get("TS_USER", ""))
+    users = node["document"]["users"]
+    refs = node["client"]["bindings"]
+    user = next((u for u in users if u["account_name"] == name), None)
+    body = {"revision": revision}
+    uri = ""
+    if operation == "user-add":
+        require(not user and len(users) < 128, "CONFIG_INVALID", "duplicate tsudoku user or user limit reached")
+        key, uri = ts_client(generation / "splicore", node, name, ts_credential())
+        user = {"account_name": name, "enabled": True, "key": key, "bandwidth": ts_bandwidth()}
+        users.append(user)
+        body.update(action="add", account_name=ts_account(node, user), enabled=True, bandwidth=user["bandwidth"],
+                    credential={"kind": "psk", "value": key}, resource_revision=view["inbound"]["revision"])
+    else:
+        require(user and name in refs, "CONFIG_INVALID", "tsudoku user not found")
+        ref = refs[name]
+        body.update(binding_id=ref["id"], resource_revision=ref["revision"])
+        ref["revision"] = str(int(ref["revision"]) + 1)
+        if operation == "user-remove":
+            require(len(users) > 1, "CONFIG_INVALID", "disable the last user or remove the node")
+            users.remove(user)
+            del refs[name]
+            body["action"] = "delete"
+        elif operation in ("user-enable", "user-disable"):
+            enabled = operation == "user-enable"
+            if user["enabled"] == enabled:
+                return ts_report(ts_find(before, node["id"]))
+            body["enabled"] = user["enabled"] = enabled
+        elif operation == "user-rotate":
+            key, uri = ts_client(generation / "splicore", node, name, ts_credential())
+            require(key != user["key"], "CONFIG_INVALID", "rotate requires a new public credential")
+            user["key"] = key
+            body.update(action="rotate", credential={"kind": "psk", "value": key})
+        elif operation == "user-bandwidth":
+            require(os.environ.get("TS_BANDWIDTH"), "CONFIG_INVALID", "specify --bandwidth DOWN,UP")
+            rates = ts_bandwidth()
+            if rates == user["bandwidth"]:
+                return ts_report(ts_find(before, node["id"]))
+            user["bandwidth"] = rates
+            body.update(action="bandwidth", bandwidth=rates)
+        else:
+            raise Failure("CONFIG_INVALID", "unknown tsudoku user operation")
+    render(graph)
+    # Atomic private intent bridges the Core commit and the manager rename.
+    # It never contains a client private key or the one-time URI.
+    with tempfile.TemporaryDirectory(prefix=".tsudoku-", dir=generation) as temp:
+        path = Path(temp) / "binding.json"
+        save(path, body)
+        save(generation / "tsudoku-pending.json", {"id": node["id"], "user": name, "revision": revision,
+             "operation": operation, "before": before, "after": graph})
+        try:
+            command([generation / "splicore", "inbound", "binding", "--config", generation / "bootstrap.yaml",
+                     "--id", view["inbound"]["id"], "--file", path], "TSUDOKU")
+        finally:
+            ts_recover(runtime, generation)
+    updated = ts_find(runtime.desired(), node["id"])
+    require(updated["document"] == node["document"], "TSUDOKU", "tsudoku change not committed")
+    return ts_report(updated, uri)
+
+
+def ts_manage(runtime, operation, selector, artifacts, proxy, preview):
+    require(not preview or operation == "install", "CONFIG_INVALID", "tsudoku dry run requires install")
+    if operation in ("status", "show", "doctor", "user-list") or operation.startswith("user-"):
+        with runtime.locked():
+            runtime.recover()
+            current = runtime.target(runtime.current)
+            graph = runtime.desired()
+            if operation in ("status", "show", "doctor", "user-list"):
+                nodes = [ts_find(graph, selector)] if selector else ts_nodes(graph)
+                report = {"nodes": [ts_report(n) for n in nodes]}
+                if current and operation == "doctor":
+                    runtime.verify_installed_binary(current)
+                    report.update(runtime.health(current))
+                return report
+            require(current and runtime.verify_installed_binary(current)["version"] == RELEASE["version"],
+                    "STATE_VERSION_UNSUPPORTED", "install a tsudoku node or run nobrand runtime upgrade first")
+            return ts_edit(runtime, current, graph, ts_find(graph, selector), operation)
+    current = runtime.target(runtime.current)
+    graph = runtime.desired()
+    original = copy.deepcopy(ts_nodes(graph))
+    request = None
+    if operation == "install":
+        node, request = ts_install(graph, selector)
+    else:
+        node = ts_find(graph, selector)
+        doc = node["document"]
+        if operation == "set-port":
+            set_listener_port(graph["nodes"], "tsudoku", node["id"], os.environ.get("PORT", ""))
+        elif operation == "set-listen":
+            doc["listener"]["host"] = os.environ.get("NOBRAND_SPLICORE_LISTEN", "")
+        elif operation == "set-endpoint":
+            custom = os.environ.get("ADVERTISE_PORT")
+            doc["display_endpoint"] = {"host": os.environ.get("ADVERTISE_HOST", ""),
+                                       "port": ts_port(custom or str(doc["listener"]["port"]))}
+            node["client"]["display_port_policy"] = "custom" if custom else "follow-actual"
+        elif operation in ("start", "stop"):
+            node["enabled"] = operation == "start"
+        elif operation == "remove":
+            graph["nodes"].remove(node)
+        else:
+            raise Failure("CONFIG_INVALID", "unknown tsudoku operation")
+    if preview:
+        return redacted_plan(graph)
+    result = runtime.deploy(graph, artifacts, proxy, expected_generation=current.name if current else "",
+                            expected_ts=original, ts_request=request,
+                            recheck_listener_ids=[node["id"]] if operation == "set-listen" else ())
+    if operation == "remove":
+        return result
+    return ts_report(ts_find(runtime.desired(), node["id"]), request.get("uri", "") if request else "")
+
 """NoBrand's single-daemon adapter. Embedded into the standalone installer.
 
 Only public CLI/API operations are used. Canonical NoBrand intent is independent
@@ -991,6 +1426,11 @@ if "wg_manage" not in globals():
     exec(compile(_wg_source.read_bytes(), str(_wg_source), "exec"))
 
 
+if "ts_manage" not in globals():
+    _ts_source = Path(__file__).with_name("tsudoku.py")
+    exec(compile(_ts_source.read_bytes(), str(_ts_source), "exec"))
+
+
 class Failure(Exception):
     def __init__(self, category, detail):
         self.category = category
@@ -1008,7 +1448,7 @@ Recommended:
 4. Import/use the newly generated client profiles."""
 
 TCP_PROTOCOLS = {"snell", "ss2022", "socks5", "vless-reality", "vless-sudoku"}
-PORT_EDIT_PROTOCOLS = {"wireguard", "mieru", "snell", "socks5", "ss2022"}
+PORT_EDIT_PROTOCOLS = {"tsudoku", "wireguard", "mieru", "snell", "socks5", "ss2022"}
 SS2022_DEFAULT_METHOD = "2022-blake3-aes-128-gcm"
 SS2022_KEY_BYTES = {SS2022_DEFAULT_METHOD: 16, "2022-blake3-aes-256-gcm": 32,
                     "2022-blake3-chacha20-poly1305": 32}
@@ -1594,6 +2034,8 @@ def guard_mutations(desired):
 
 def listener_transport(node):
     protocol = node["protocol"]
+    if protocol == "tsudoku":
+        return ts_transports(node["document"]["settings"].get("udp"))[0]
     if protocol == "mieru":
         return node["document"]["settings"].get("transport")
     return "tcp" if protocol in TCP_PROTOCOLS else "udp"
@@ -1656,7 +2098,7 @@ def ss2022_udp_request(env, default=None):
 
 
 def ss2022_check(doc):
-    # v0.7.1's managed Shadowsocks codec takes users[].key (not password
+    # v0.8.0's managed Shadowsocks codec takes users[].key (not password
     # or server_key). No SIP023 identity chains or separate server secrets.
     require(isinstance(doc, dict) and doc.keys() <= {"schema", "name", "listener", "display_endpoint", "settings", "users"},
             "CONFIG_INVALID", "unsupported SS2022 creation fields")
@@ -1670,6 +2112,8 @@ def ss2022_check(doc):
 
 
 def client_transports(node):
+    if node["protocol"] == "tsudoku":
+        return set(ts_transports(node["document"]["settings"].get("udp")))
     if node["protocol"] == "ss2022" and node["document"]["settings"]["udp"]:
         return {"tcp", "udp"}
     return {listener_transport(node)}
@@ -1684,6 +2128,8 @@ def listener_summary(node):
     if node["protocol"] == "socks5":
         relay = socks5_relay(doc)
         result.update(udp=relay is not None, udp_relay=relay)
+    elif node["protocol"] == "tsudoku":
+        result.update(udp=doc["settings"]["udp"], transports=sorted(client_transports(node)))
     elif node["protocol"] == "ss2022":
         result.update(method=doc["settings"]["method"], udp=doc["settings"]["udp"],
                       transports=sorted(client_transports(node)))
@@ -1822,7 +2268,8 @@ def node_bindings(node):
     yield listener_transport(node), listener["host"], listener["port"], False
     # The v5 engine also binds a UDP socket, despite exposing a single TCP
     # listener in the managed API. Reserve it; do not open it in the firewall.
-    if (node["protocol"] == "ss2022" and doc["settings"]["udp"] or
+    if (node["protocol"] == "tsudoku" and doc["settings"]["udp"] == "on" or
+            node["protocol"] == "ss2022" and doc["settings"]["udp"] or
             node["protocol"] == "snell" and doc["settings"]["version"] == 5):
         yield "udp", listener["host"], listener["port"], False
     if node["protocol"] == "socks5":
@@ -1890,7 +2337,9 @@ def render(desired, validate_tls=True):
                     "CONFIG_INVALID", "invalid display port policy")
         settings = document.get("settings", {})
         transport = listener_transport(node)
-        if protocol == "wireguard":
+        if protocol == "tsudoku":
+            ts_document(node, document)
+        elif protocol == "wireguard":
             wg_check(node)
         elif protocol == "mieru":
             keys(settings, {"transport", "mtu", "multiplex"}, "Mieru settings")
@@ -1917,7 +2366,7 @@ def render(desired, validate_tls=True):
                 tls_check(settings.get("tls", {}))
         if protocol == "ss2022":
             document["users"][0]["account_name"] = "nb-" + name + "-0"
-        elif protocol not in ("snell", "wireguard"):
+        elif protocol not in ("snell", "wireguard", "tsudoku"):
             users = document.get("users")
             require(isinstance(users, list) and 1 <= len(users) <= (1 if protocol == "socks5" else 16),
                     "CONFIG_INVALID", "invalid managed user count")
@@ -1934,8 +2383,9 @@ def render(desired, validate_tls=True):
         for network in client_transports(node):
             host = str(endpoint_ip(endpoint["host"]) or endpoint["host"].lower())
             owners = display_owners.setdefault((network, host, endpoint["port"]), set())
-            require(not owners or (protocol not in ("ss2022", "wireguard") and not owners.intersection({"ss2022", "wireguard"})),
-                    "PORT_CONFLICT", "SS2022 or WireGuard client endpoint overlaps another managed node")
+            require(not owners or (protocol not in ("ss2022", "wireguard", "tsudoku")
+                                   and not owners.intersection({"ss2022", "wireguard", "tsudoku"})),
+                    "PORT_CONFLICT", "SS2022, WireGuard or tsudoku client endpoint overlaps another managed node")
             owners.add(protocol)
         for socket_transport, host, port, relay in node_bindings(node):
             if port == 0:
@@ -1976,8 +2426,9 @@ def redacted_plan(desired):
     for node in desired["nodes"]:
         try:
             documents = render(dict(empty(), nodes=[node]))
-            if node["protocol"] == "wireguard":
+            if node["protocol"] in ("wireguard", "tsudoku"):
                 nodes.append(listener_summary(node))
+                continue
             nodes.extend({"id": name, "protocol": protocol, "listener": doc["listener"]}
                          for name, protocol, doc in documents)
         except Failure as exc:
@@ -2395,6 +2846,8 @@ class Runtime:
             self.validate_transaction(tx)
             result["generation"] = {key: tx.get(key) for key in ("phase", "candidate", "old", "error_code", "failed_phase")}
         current = self.target(self.current) if self.current.is_symlink() else None
+        if current and (current / "tsudoku-pending.json").exists():
+            result["tsudoku"] = {"pending": True, "recovery": "check committed binding revisions"}
         if current and (current / "wg-pending.json").exists():
             result["wireguard"] = {"pending": True, "recovery": "check the managed endpoint revision"}
         return result
@@ -2496,6 +2949,10 @@ class Runtime:
             if protocol and node["protocol"] != protocol:
                 continue
             doc = node["document"]
+            if node["protocol"] == "tsudoku":
+                if node["enabled"] and not endpoint_ip(doc["listener"]["host"]).is_loopback:
+                    pairs.update(t.upper() + "|" + str(doc["listener"]["port"]) for t in client_transports(node))
+                continue
             if node["protocol"] == "wireguard" and (not node["enabled"] or not any(p["enabled"] for p in wg_peers(node))):
                 continue
             if node["protocol"] == "snell" and not node.get("enabled", True):
@@ -2619,7 +3076,7 @@ class Runtime:
         caps = release.get('capabilities', {})
         for node in graph['nodes']:
             kind = node['protocol']
-            if kind in ('socks5', 'ss2022', 'wireguard'):
+            if kind in ('socks5', 'ss2022', 'wireguard', 'tsudoku'):
                 require(caps.get(kind, {}).get('managed'), 'STATE_VERSION_UNSUPPORTED',
                         'Splicore ' + release['version'] + ' cannot run the configured ' + kind.upper() + ' nodes; snapshots retained')
             if kind == 'snell':
@@ -2767,15 +3224,15 @@ class Runtime:
                                restore_db=db if self.adapter != 'fixture' else None, acknowledge=acknowledge)
 
     def service_firewall_pairs(self, graph):
-        return set().union(*(self.firewall_pairs(graph, p) for p in ("snell", "socks5", "ss2022", "wireguard")))
+        return set().union(*(self.firewall_pairs(graph, p) for p in ("snell", "socks5", "ss2022", "wireguard", "tsudoku")))
 
     def start(self, restart=False):
         with self.locked():
-            # An interrupted peer edit may need the service to come back
+            # An interrupted user or peer edit may need the service to come back
             # before its committed revision can be read. Only explicit start
             # and restart may bring up an inactive service for this purpose.
             current = self.target(self.current)
-            if current and (current / "wg-pending.json").exists():
+            if current and any((current / name).exists() for name in ("wg-pending.json", "tsudoku-pending.json")):
                 self.verify_generation_state(current)
                 service = Service(self.adapter, current, self.fixture)
                 if not service.call("active", ok=False):
@@ -2841,7 +3298,7 @@ class Runtime:
                 try:
                     with tarfile.open(temporary, "w:gz") as archive:
                         if unified:
-                            text = ("project=NoBrand-OneClick\nversion=" + os.environ.get("SCRIPT_VERSION", "4.6.0")
+                            text = ("project=NoBrand-OneClick\nversion=" + os.environ.get("SCRIPT_VERSION", "4.7.0")
                                     + "\nschema_version=3\nownership=nobrand-v3\ncontents=state,config\n")
                             info = tarfile.TarInfo("manifest.txt")
                             info.size, info.mode = len(text.encode()), 0o600
@@ -3005,6 +3462,8 @@ class Runtime:
 
     def protocol(self, protocol, operation, selector="", artifacts=None, proxy="", preview=False):
         self.refuse_legacy()
+        if protocol == "tsudoku":
+            return ts_manage(self, operation, selector, artifacts, proxy, preview)
         if protocol == "wireguard":
             return wg_manage(self, operation, selector, artifacts, proxy, preview)
         created_tls = None
@@ -3408,7 +3867,10 @@ class Runtime:
         command([binary, "validate", generation / "bootstrap.yaml"])
         for name, protocol, document in documents:
             path = generation / "documents" / (name + ".json")
-            save(path, document)
+            if protocol == "tsudoku":
+                ts_save_document(path, document)
+            else:
+                save(path, document)
             command([binary, "inbound", "validate", "--protocol", protocol, "--file", path])
         graph = load(generation / "desired.json")
         if self.adapter != "fixture" and (guard_mutations(graph) or wg_nodes(graph)):
@@ -3506,9 +3968,13 @@ class Runtime:
             result = command([binary, "inbound", "plan", "--protocol", protocol, "--config", bootstrap, "--file", path])
             atomic(plan, result.stdout)
             try:
-                command([binary, "inbound", "apply", "--protocol", protocol, "--config", bootstrap, "--file", path, "--plan", plan])
+                applied = command([binary, "inbound", "apply", "--protocol", protocol, "--config", bootstrap, "--file", path, "--plan", plan])
+                if protocol == "tsudoku":
+                    ts_record_created(ts_find(desired, name), json.loads(applied.stdout))
             finally:
                 remove_file(plan)
+        if ts_nodes(desired):
+            save(generation / "desired.json", desired)
         self.health(generation, documents, record=True)
         exports = {node["id"]: {"status": "adapter", "format": "xray-json", "client_version": "26.10.21",
                                "client_projection": "NoBrand adapter preserves VLESS Encryption and FinalMask Sudoku"}
@@ -3517,7 +3983,8 @@ class Runtime:
             save(generation / "export-status.json", exports)
 
     def health(self, generation, documents=None, record=False):
-        documents = documents if documents is not None else render(load(generation / "desired.json"))
+        graph = load(generation / "desired.json")
+        documents = documents if documents is not None else render(graph)
         result = command([generation / "splicore", "inbound", "list", "--config", generation / "bootstrap.yaml"], "HEALTH")
         items = json.loads(result.stdout)["items"] or []
         require(len(items) == len(documents) and all(i.get("health") == "healthy" for i in items), "HEALTH", "inbound health/count differs")
@@ -3527,12 +3994,17 @@ class Runtime:
         for name, protocol, document in documents:
             inbound = next(item["inbound"] for item in items if item["inbound"]["name"] == document["name"])
             listeners = inbound.get("listeners", [])
-            if protocol == "shadowsocks":
-                expected_networks = ["tcp", "udp"] if document["settings"]["udp"] else ["tcp"]
+            if protocol in ("shadowsocks", "tsudoku"):
+                if protocol == "tsudoku":
+                    expected_networks = ts_transports(document["settings"]["udp"])
+                    view = next(item for item in items if item["inbound"]["id"] == inbound["id"])
+                    require(ts_matches(ts_find(graph, name), view), "HEALTH", "tsudoku bindings differ from saved users")
+                else:
+                    expected_networks = ["tcp", "udp"] if document["settings"]["udp"] else ["tcp"]
                 require(len(listeners) == len(expected_networks) and
                         {entry.get("transport") for entry in listeners} == set(expected_networks) and
                         all(entry.get("endpoint") == document["listener"] for entry in listeners),
-                        "HEALTH", "SS2022 listener transports or endpoint differ")
+                        "HEALTH", protocol + " listener transports or endpoint differ")
             else:
                 require(len(listeners) == 1 and listeners[0]["endpoint"] == document["listener"],
                         "HEALTH", "listener identity differs")
@@ -3545,7 +4017,6 @@ class Runtime:
             mapping[name] = inbound["id"]
         if record:
             save(generation / "resource-map.json", mapping)
-        graph = load(generation / "desired.json")
         guards = guard_mutations(graph)
         endpoints = wg_nodes(graph)
         if guards or endpoints:
@@ -3648,7 +4119,9 @@ class Runtime:
                 time.sleep(0.1)
 
     def recover(self):
-        wg_recover(self, self.target(self.current))
+        current = self.target(self.current)
+        wg_recover(self, current)
+        ts_recover(self, current)
         if not self.transaction.exists():
             return {"recovery": "not-needed"}
         tx = load(self.transaction)
@@ -3660,7 +4133,8 @@ class Runtime:
         return {"recovery": load(self.transaction)["phase"]}
 
     def deploy(self, desired, artifacts=None, proxy="", force=False, probe=False, key_material=None, expected_generation=None,
-               new_encryption_nodes=(), recheck_listener_ids=(), restore_db=None, acknowledge=False, expected_wg=None):
+               new_encryption_nodes=(), recheck_listener_ids=(), restore_db=None, acknowledge=False, expected_wg=None,
+               expected_ts=None, ts_request=None):
         install_arch()
         self.refuse_legacy()
         self.safe()
@@ -3685,11 +4159,16 @@ class Runtime:
             # Hot peer edits leave the generation ID unchanged. Reject a stale
             # graph collected before a concurrent rotation, removal or disable.
             if old and restore_db is None and key_material is None:
+                require(ts_nodes(before) == (ts_nodes(desired) if expected_ts is None else expected_ts),
+                        "STATE_CHANGED", "tsudoku users changed, reload before applying")
                 require(wg_nodes(before) == (wg_nodes(desired) if expected_wg is None else expected_wg),
                         "STATE_CHANGED", "WireGuard configuration changed, reload before applying")
             self.check_external_ports(desired, before, recheck_listener_ids)
             self.port_preflight(desired, old)
             old_ids = {node["id"] for node in before["nodes"]}
+            if ts_request is not None:
+                require(ts_request["id"] not in old_ids and ts_find(desired, ts_request["id"])["enabled"],
+                        "CONFIG_INVALID", "refuse to replace existing tsudoku identity")
             encrypt_ids = set(new_encryption_nodes)
             require(not encrypt_ids.intersection(old_ids)
                     and encrypt_ids <= {node["id"] for node in desired["nodes"] if node["protocol"] == "vless-sudoku"},
@@ -3735,7 +4214,8 @@ class Runtime:
                       "registry_backup": (self.state / "state.json").read_text() if (self.state / "state.json").exists() else None,
                       "registry_created": not (self.state / "state.json").exists(), "opened_ports": []}
                 self.checkpoint(tx, "PREPARING")
-                save(generation / "desired.json", desired)
+                if ts_request is None:
+                    save(generation / "desired.json", desired)
                 if old and not artifacts and old_version == RELEASE["version"]:
                     metadata = self.verify_installed_binary(old)
                     atomic(generation / "splicore", (old / "splicore").read_bytes(), 0o700)
@@ -3743,6 +4223,8 @@ class Runtime:
                 else:
                     metadata = artifact(generation / "splicore", artifacts, proxy)
                 save(generation / "artifact.json", metadata)
+                if ts_request is not None:
+                    ts_initialize(generation / "splicore", ts_find(desired, ts_request["id"]), ts_request)
                 for node in desired["nodes"]:
                     if node["id"] in encrypt_ids:
                         require(sudoku_encryption(node) == "none", "CONFIG_INVALID", "refuse to overwrite existing VLESS encryption")
@@ -3900,7 +4382,7 @@ def main(argv=None):
             # public projection even when explicitly rendering configuration.
             result = {"documents": [{"id": name, "protocol": protocol,
                                       "document": {k: v for k, v in doc.items()
-                                                   if k not in ("server_secret", "psk") and (protocol not in ("socks5", "shadowsocks") or k != "users")}}
+                                                   if k not in ("server_secret", "psk", "private_key") and (protocol not in ("socks5", "shadowsocks", "tsudoku") or k != "users")}}
                                      for name, protocol, doc in render(desired)]} if args.action == "render" else redacted_plan(desired)
             if args.action == "plan" and result["blockers"]:
                 print(json.dumps(result, indent=2))
@@ -4203,8 +4685,8 @@ NOBRAND_CLIENT_OUTPUT_PY
 set -euo pipefail
 umask 077
 
-SCRIPT_VERSION="4.6.0"
-SPLICORE_VERSION="v0.7.1"
+SCRIPT_VERSION="4.7.0"
+SPLICORE_VERSION="v0.8.0"
 SCRIPT_AUTHOR="ike"
 SCRIPT_NAME="NoBrand-OneClick"
 SCRIPT_REPO="ike-sh/NoBrand-OneClick"
@@ -4393,6 +4875,7 @@ SOCKS5_UDP_PORT_RANGE=""
 SS2022_METHOD=""
 SS2022_KEY=""
 SS2022_UDP=""
+TS_USER="" TS_UDP=on TS_HTTPHT="" TS_CREDENTIAL_FILE="" TS_BANDWIDTH=""
 WG_PEER="" WG_MTU="" WG_SUBNET="" WG_POLICY="" WG_NEW_NAME="" WG_DNS=""
 NOBRAND_BACKUP_ACTION=""
 NOBRAND_BACKUP_PATH=""
@@ -4521,11 +5004,13 @@ usage() {
   cat <<EOF
 NoBrand-OneClick ${SCRIPT_VERSION} / Splicore ${SPLICORE_VERSION}
 用法 / Usage: nobrand <protocol> <action> [options]
-协议 / Protocols: mieru, snell, hy2, tuic, vless-reality, vless-sudoku, socks5, ss2022, wg, ssh, forward
+协议 / Protocols: mieru, snell, hy2, tuic, vless-reality, vless-sudoku, socks5, ss2022, tsudoku, wg, ssh, forward
 Actions: install, show, status, doctor, start, stop, restart, uninstall
 Fresh install: [--port PORT] --advertise-host HOST -y
 Mieru: --protocol TCP|UDP|BOTH --user NAME --password VALUE --mtu 1400
 Mieru / SOCKS5: set-port --name NAME --port PORT
+tsudoku install [--name NAME] [--user USER] [--udp on|off|force] [--port PORT]
+  tsudoku user add|list|enable|disable|rotate|remove|bandwidth --name NAME [--user USER]
 WireGuard: wg install [--name NAME] [--peer DEVICE] [--subnet CIDR] [--port PORT]
   wg peer add|list|rename|enable|disable|rotate|remove|policy --name NAME [--peer DEVICE]
   wg export --name NAME --peer DEVICE [--format conf|qr|mihomo|sing-box|surge]
@@ -4766,6 +5251,60 @@ parse_nobrand_native_args() {
   esac
   ACTION="nobrand-$protocol"
   [ "$protocol" != mieru ] || ACTION="nobrand-mieru-set-port"
+  NOBRAND_ARGS_HANDLED=1
+}
+
+# Native tsudoku is distinct from the existing VLESS FinalMask Sudoku mode.
+parse_nobrand_tsudoku_args() {
+  local op="${1:-menu}" rc
+  [ "$#" -eq 0 ] || shift
+  if [ "$op" = user ]; then
+    op="user-${1:-list}"
+    [ "$#" -eq 0 ] || shift
+  fi
+  case "$op" in
+    help|-h|--help) ACTION=nobrand-help; NOBRAND_ARGS_HANDLED=1; return 0 ;;
+    menu|install|status|show|doctor|start|stop|remove|set-port|set-endpoint|user-list|user-add|user-enable|user-disable|user-rotate|user-bandwidth|user-remove) ;;
+    *) die "未知 tsudoku 操作: $op"; return 1 ;;
+  esac
+  NOBRAND_NATIVE_SELECTOR="" TS_USER="" TS_UDP=on TS_HTTPHT="" TS_CREDENTIAL_FILE="" TS_BANDWIDTH=""
+  while [ "$#" -gt 0 ]; do
+    case "$op:$1" in
+      menu:*) die 'tsudoku menu 不接受参数'; return 1 ;;
+      *:--name|install:--user|user-*:--user|install:--udp|install:--httpht|install:--credential-file|\
+      user-add:--credential-file|user-rotate:--credential-file|install:--bandwidth|user-add:--bandwidth|user-bandwidth:--bandwidth)
+        [ -n "${2:-}" ] && [[ "$2" != --* ]] || { die "$1 缺少参数"; return 1; }
+        case "$1" in
+          --name) NOBRAND_NATIVE_SELECTOR="$2" ;;
+          --user) [ "$op" != user-list ] || { die 'user list 只需要节点名'; return 1; }; TS_USER="$2" ;;
+          --udp) case "$2" in on|off|force) TS_UDP="$2" ;; *) die '--udp on|off|force'; return 1 ;; esac ;;
+          --httpht) TS_HTTPHT="$2" ;;
+          --credential-file) TS_CREDENTIAL_FILE="$2" ;;
+          --bandwidth) TS_BANDWIDTH="$2" ;;
+        esac
+        shift 2 ;;
+      install:--port|set-port:--port|install:--ingress-profile|install:--advertise-*|install:--dry-run|\
+      set-endpoint:--advertise-host|set-endpoint:--advertise-port|*:--yes|*:-y)
+        rc=0; parse_nobrand_common_option "$1" "${2:-}" || rc=$?
+        case "$rc" in 0) shift ;; 2) shift 2 ;; *) die "未知 tsudoku 参数: $1"; return 1 ;; esac ;;
+      *) die "未知 tsudoku 参数: $1"; return 1 ;;
+    esac
+  done
+  case "$op" in
+    menu|install|status|doctor) ;;
+    *) [ -n "$NOBRAND_NATIVE_SELECTOR" ] || { die '请用 --name 指定节点'; return 1; } ;;
+  esac
+  case "$op" in
+    install) [ "$TS_UDP" != force ] || [ -z "$TS_HTTPHT" ] || { die 'HTTPHT 源站需要 TCP，不能与 --udp force 同时使用'; return 1; } ;;
+    set-port) [ -n "$PORT" ] || { die '请指定 --port'; return 1; } ;;
+    set-endpoint) [ -n "$ADVERTISE_HOST" ] || { die '请指定 --advertise-host'; return 1; } ;;
+    user-list) ;;
+    user-*)
+      [ -n "$TS_USER" ] || { die '请用 --user 指定用户'; return 1; }
+      [ "$op" != user-bandwidth ] || [ -n "$TS_BANDWIDTH" ] || { die '请指定 --bandwidth 下行,上行'; return 1; } ;;
+  esac
+  NOBRAND_NATIVE_ACTION="$op"
+  ACTION=nobrand-tsudoku
   NOBRAND_ARGS_HANDLED=1
 }
 
@@ -5352,6 +5891,10 @@ detect_nobrand_entry() {
       shift
       parse_nobrand_snell_args "$@"
       ;;
+    tsudoku)
+      shift
+      parse_nobrand_tsudoku_args "$@"
+      ;;
     wg|wireguard)
       shift
       parse_nobrand_wg_args "$@"
@@ -5424,7 +5967,7 @@ detect_nobrand_entry() {
             NOBRAND_PROTOCOL_FILTER="${2:-}"
             if [ "$NOBRAND_PROTOCOL_FILTER" = wg ]; then NOBRAND_PROTOCOL_FILTER=wireguard; fi
             [ -n "$NOBRAND_PROTOCOL_FILTER" ] \
-              || die "--protocol 需要 mieru、snell、hy2、tuic、vless-reality、vless-sudoku、socks5、ss2022、wg、ssh 或 forward"
+              || die "--protocol 需要 mieru、snell、hy2、tuic、vless-reality、vless-sudoku、socks5、ss2022、tsudoku、wg、ssh 或 forward"
             shift 2
             ;;
           *) die "未知 nodes 参数: $1" ;;
@@ -7340,13 +7883,16 @@ if primary:
         doc = node["document"]
         protocol = node["protocol"]
         transport = doc["settings"]["transport"] if protocol == "mieru" else "TCP" if protocol in ("snell", "ss2022", "socks5", "vless-reality", "vless-sudoku") else "UDP"
+        if protocol == "tsudoku":
+            transport = "UDP" if doc["settings"]["udp"] == "force" else "TCP"
         emit(protocol + ":" + node["id"], transport, doc["listener"]["port"],
              doc["display_endpoint"]["host"], doc["display_endpoint"]["port"])
         if protocol == "snell" and doc["settings"].get("version") == 5:
             # Splicore binds a v5 auxiliary UDP socket even with QUIC Proxy off.
             # It is a local reservation, not an advertised UDP endpoint.
             emit("splicore-aux:" + node["id"], "UDP", doc["listener"]["port"])
-        if protocol == "ss2022" and doc["settings"]["udp"]:
+        if ((protocol == "ss2022" and doc["settings"]["udp"]) or
+                (protocol == "tsudoku" and doc["settings"]["udp"] == "on")):
             emit(protocol + ":" + node["id"], "UDP", doc["listener"]["port"],
                  doc["display_endpoint"]["host"], doc["display_endpoint"]["port"])
         if protocol == "socks5" and doc["settings"].get("udp") is True:
@@ -8584,7 +9130,7 @@ nb_ingress_show() {
 nb_ingress_owner_capability() {
   case "$1" in
     wireguard:*) printf wildcard ;;
-    splicore:*|splicore-aux:*|ss2022:*|snell:*|socks5:*|mieru:*|tuic:*|hysteria2:*|vless-reality:*|vless-sudoku:*) printf native-bind ;;
+    splicore:*|splicore-aux:*|tsudoku:*|ss2022:*|snell:*|socks5:*|mieru:*|tuic:*|hysteria2:*|vless-reality:*|vless-sudoku:*) printf native-bind ;;
     forward:*)
       if [ "$(nb_owner_ingress_method "$1" 2>/dev/null || true)" = address-match ]; then
         printf address-match
@@ -9166,6 +9712,21 @@ NoBrand-OneClick ${SCRIPT_VERSION} — Multi-Ingress / Mieru / Snell v4 / v5 / v
   nobrand snell set-endpoint --name NAME
       [--advertise-host HOST --advertise-port PORT | --advertise-auto]
 
+  nobrand tsudoku                   打开原生 tsudoku 菜单（实验性）
+  nobrand tsudoku install [--name NAME] [--user USER] [--port PORT] [--ingress-profile PROFILE]
+      [--udp on|off|force] [--httpht URL] [--bandwidth DOWN,UP] [--credential-file FILE]
+      [--advertise-host HOST [--advertise-port PORT] | --advertise-auto] [--dry-run] [-y]
+      on 默认同号 TCP 和 UDP，off 仅 TCP，force 仅 UDP。生成的私密链接仅显示一次。
+  nobrand tsudoku status|doctor [--name NAME]
+  nobrand tsudoku show|start|stop|remove --name NAME
+  nobrand tsudoku set-port --name NAME --port PORT
+  nobrand tsudoku set-endpoint --name NAME --advertise-host HOST [--advertise-port PORT]
+  nobrand tsudoku user list --name NAME
+  nobrand tsudoku user add --name NAME --user USER [--credential-file FILE] [--bandwidth DOWN,UP]
+  nobrand tsudoku user enable|disable|remove --name NAME --user USER
+  nobrand tsudoku user rotate --name NAME --user USER [--credential-file FILE]
+  nobrand tsudoku user bandwidth --name NAME --user USER --bandwidth DOWN,UP
+
   nobrand wg                        打开 WireGuard 设备管理菜单
   nobrand wg install [--name NAME] [--peer DEVICE] [--port PORT] [--ingress-profile PROFILE]
       [--subnet 10.66.0.0/24] [--mtu 1420] [--dns 1.1.1.1] [--policy public|lan]
@@ -9384,7 +9945,7 @@ nb_all_node_rows() {
     vless-sudoku|sudoku|vless) return 0 ;;
     ssh|ssh-tunnel) ssh_tunnel_node_rows ;;
     forward|port-forward) forward_node_rows ;;
-    mieru|snell|socks5|ss2022|wireguard|wg|hy2|hysteria2|tuic|vless-reality|reality) return 0 ;;
+    mieru|snell|socks5|ss2022|tsudoku|wireguard|wg|hy2|hysteria2|tuic|vless-reality|reality) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -9392,7 +9953,7 @@ nb_all_node_rows() {
 # The port registry uses protocol:id; ingress references use splicore:id.
 # Read only public listener metadata. Never print a document or a credential.
 nb_is_native_owner() {
-  case "${1%%:*}" in splicore|splicore-aux|snell|ss2022|wireguard|socks5|mieru|tuic|hysteria2|vless-reality|vless-sudoku) ;;
+  case "${1%%:*}" in splicore|splicore-aux|snell|ss2022|tsudoku|wireguard|socks5|mieru|tuic|hysteria2|vless-reality|vless-sudoku) ;;
     *) return 1 ;; esac
   [ -f "${NOBRAND_STATE_DIR}/splicore/current/desired.json" ]
 }
@@ -9493,7 +10054,7 @@ nb_node_detail_rows() {
   while IFS='|' read -r owner transport port advertise_host advertise_port; do
     [ -n "$owner" ] || continue
     case "$filter:$owner" in
-      :*|all:*|wg:wireguard:*|wireguard:wireguard:*|mieru:mieru:*|snell:snell:*|ss2022:ss2022:*|socks5:socks5:*|hy2:hy2:*|hysteria2:hy2:*|tuic:tuic:*|vless-reality:vless-reality:*|reality:vless-reality:*|vless-sudoku:vless-sudoku:*|sudoku:vless-sudoku:*|vless:vless-*|forward:forward:*|port-forward:forward:*) ;;
+      :*|all:*|tsudoku:tsudoku:*|wg:wireguard:*|wireguard:wireguard:*|mieru:mieru:*|snell:snell:*|ss2022:ss2022:*|socks5:socks5:*|hy2:hy2:*|hysteria2:hy2:*|tuic:tuic:*|vless-reality:vless-reality:*|reality:vless-reality:*|vless-sudoku:vless-sudoku:*|sudoku:vless-sudoku:*|vless:vless-*|forward:forward:*|port-forward:forward:*) ;;
       *) continue ;;
     esac
     profile_id="$(nb_owner_ingress_profile_id "$owner")"
@@ -10915,6 +11476,7 @@ nb_splicore_call() (
   export USER_QUOTA_MB USER_EXPIRE USER_BANDWIDTH_MBPS USER_PACKAGE
   export PROFILE PROFILE_CLI MTU_CLI MULTIPLEXING_CLI HANDSHAKE_CLI TRAFFIC_CLI LOW_ENTROPY_CLI
   export PROTOCOL_CLI PORT_CLI PASSWORD_CLI ADVERTISE_CLI
+  export TS_USER TS_UDP TS_HTTPHT TS_CREDENTIAL_FILE TS_BANDWIDTH
   export WG_PEER WG_MTU WG_SUBNET WG_POLICY WG_NEW_NAME WG_DNS
   export SS2022_METHOD SS2022_KEY SS2022_UDP
   export SNELL_VERSION SNELL_PSK SNELL_QUIC_PROXY TUIC_SNI TUIC_USER HY2_SNI SCRIPT_VERSION
@@ -11177,15 +11739,20 @@ nb_splicore_protocol() {
       if [ "$protocol" = ss2022 ]; then
         nb_ss2022_prompt_options || return 1
       fi
-      if [[ "$protocol" = mieru || "$protocol" = socks5 || "$protocol" = ss2022 || "$protocol" = snell || "$protocol" = wireguard ]] && [ -z "${PORT:-}" ]; then
+      if [[ "$protocol" = mieru || "$protocol" = socks5 || "$protocol" = ss2022 || "$protocol" = snell || "$protocol" = wireguard || "$protocol" = tsudoku ]] && [ -z "${PORT:-}" ]; then
         read_tty PORT "$(t '服务端真实监听端口（回车自动分配）：' 'Server listen port (Enter to allocate): ')" || return 1
       fi
     fi
     transport=TCP
-    case "$protocol" in tuic|hysteria2|wireguard) transport=UDP ;; mieru) transport="${PROTOCOL:-TCP}" ;; esac
+    case "$protocol" in
+      tuic|hysteria2|wireguard) transport=UDP ;;
+      mieru) transport="${PROTOCOL:-TCP}" ;;
+      tsudoku) if [ "${TS_UDP:-on}" = force ]; then transport=UDP; fi ;;
+    esac
     transport="${transport^^}"
     local allocation="$transport"
-    if { [ "$protocol" = ss2022 ] && [ "${SS2022_UDP:-on}" = on ]; } || { [ "$protocol" = snell ] && [ "$SNELL_VERSION" = 5 ]; }; then
+    if { [ "$protocol" = tsudoku ] && [ "${TS_UDP:-on}" = on ]; } \
+      || { [ "$protocol" = ss2022 ] && [ "${SS2022_UDP:-on}" = on ]; } || { [ "$protocol" = snell ] && [ "$SNELL_VERSION" = 5 ]; }; then
       allocation=TCP+UDP
     fi
     if [ -z "${PORT:-}" ]; then
@@ -11256,7 +11823,7 @@ nb_splicore_protocol() {
     if [ -n "${ADVERTISE_HOST:-}" ]; then ADVERTISE_HOST="$(nb_normalize_endpoint_host "$ADVERTISE_HOST")"; fi
     display_port="$(normalize_uint "$display_port")"
     conflict="$(nb_endpoint_conflict_owner "${transport/BOTH/TCP}" "${ADVERTISE_HOST:-${NOBRAND_SPLICORE_AUTO_HOST:-}}" "$display_port" 2>/dev/null || true)"
-    if [ "$protocol" = ss2022 ] && [ "${SS2022_UDP:-on}" = on ] && [ -z "$conflict" ]; then
+    if [ "$allocation" = TCP+UDP ] && [ "$protocol" != snell ] && [ -z "$conflict" ]; then
       conflict="$(nb_endpoint_conflict_owner UDP "$display_host" "$display_port" 2>/dev/null || true)"
     fi
     if [ "$transport" = BOTH ] && [ -z "$conflict" ] && [ "$display_port" -lt 65535 ]; then
@@ -11289,7 +11856,7 @@ nb_splicore_protocol() {
   output="$(nb_splicore_call protocol --protocol "$protocol" --operation "$operation" \
     --selector "$selector" "${runtime_options[@]}")" || return $?
   case "$operation:$protocol" in
-    *:wireguard|*:ss2022|export:snell|install:socks5|export:socks5|export:vless-sudoku|subscription:vless-sudoku) ;;
+    *:tsudoku|*:wireguard|*:ss2022|export:snell|install:socks5|export:socks5|export:vless-sudoku|subscription:vless-sudoku) ;;
     show:*|client-config:*|export:*|user-show:*) human_output=1 ;;
     install:*|reconfigure:vless-sudoku|user-add:mieru)
       if [ "${DRY_RUN:-0}" -ne 1 ]; then human_output=1; fi
@@ -11375,6 +11942,10 @@ nb_splicore_route_main() {
   case "${ACTION:-}" in
     nobrand-runtime) nb_splicore_call "${NOBRAND_RUNTIME_ARGS[@]}" ;;
     nobrand-mieru-set-port) nb_splicore_protocol mieru set-port "$NOBRAND_NATIVE_SELECTOR" ;;
+    nobrand-tsudoku)
+      if [ "$NOBRAND_NATIVE_ACTION" = menu ]; then tsudoku_menu_loop; return $?; fi
+      nb_tsudoku_run "$NOBRAND_NATIVE_ACTION" "$NOBRAND_NATIVE_SELECTOR"
+      ;;
     nobrand-wg)
       if [ "$NOBRAND_NATIVE_ACTION" = menu ]; then wireguard_menu_loop; return $?; fi
       nb_wg_run "$NOBRAND_NATIVE_ACTION" "$NOBRAND_NATIVE_SELECTOR"
@@ -11514,6 +12085,97 @@ wireguard_menu_loop() {
     read_tty choice "$(t '请选择 [0-17]: ' 'Choose [0-17]: ')" || return 0
     [ "$choice" != 0 ] || return 0
     nobrand_menu_run nb_wg_menu_action "$choice"
+  done
+}
+
+# Native tsudoku/1 uses the same ingress, registry and deployment path as other inbounds.
+nb_tsudoku_run() {
+  local op="$1" selector="${2:-}"
+  case "$op" in
+    remove|user-remove|user-rotate)
+      if [ "${YES:-0}" != 1 ]; then
+        confirm "确认执行 $op？节点 $selector，用户 ${TS_USER:-全部} [y/N] " \
+          "Confirm $op for $selector / ${TS_USER:-all users}? [y/N] " n || return 1
+      fi ;;
+  esac
+  nb_splicore_protocol tsudoku "$op" "$selector"
+}
+
+nb_tsudoku_pick_user() {
+  local users choice selected
+  users="$(nb_splicore_call protocol --protocol tsudoku --operation user-list --selector "$1" | jq -ce '.nodes[0].users')" || return 1
+  jq -r 'to_entries[] | "  \(.key+1)) \(.value.account_name)  \(if .value.enabled then "✓" else "×" end)  ↓\(.value.bandwidth[0]) ↑\(.value.bandwidth[1]) Mbit/s"' <<<"$users"
+  while true; do
+    read_tty choice "$(t '用户编号或名称（0 返回）: ' 'User number or name (0 back): ')" literal || return 1
+    [ "$choice" != 0 ] || return 1
+    selected="$(jq -r --arg v "$choice" 'first(to_entries[]|select((.key+1|tostring)==$v)|.value.account_name) // first(.[]|select(.account_name==$v)|.account_name) // empty' <<<"$users")"
+    if [ -n "$selected" ]; then TS_USER="$selected"; return 0; fi
+    warn "$(t '无效用户，请重新选择' 'Invalid user, please try again')"
+  done
+}
+
+nb_tsudoku_menu_action() {
+  local choice="$1" op selector="" mode
+  local PORT="" PORT_CLI=0 ADVERTISE_HOST="" ADVERTISE_PORT="" ADVERTISE_CLI=0 ADVERTISE_AUTO_REQUESTED=0 YES=0 DRY_RUN=0
+  local TS_USER="" TS_UDP=on TS_HTTPHT="" TS_CREDENTIAL_FILE="" TS_BANDWIDTH=""
+  local INGRESS_PROFILE="" INGRESS_PROFILE_ID="" INGRESS_PROFILE_CLI=0
+  case "$choice" in
+    1)
+      read_tty selector "$(t '节点名 [tsudoku-1]: ' 'Node name [tsudoku-1]: ')" literal || return 1
+      selector="${selector:-tsudoku-1}"
+      read_tty TS_USER "$(t '首个用户 [primary]: ' 'First user [primary]: ')" literal || return 1
+      read_tty mode "$(t '监听模式 1) TCP + UDP 同端口  2) 仅 TCP  3) 仅 UDP [1]: ' 'Listen on 1) TCP + UDP  2) TCP only  3) UDP only [1]: ')" || return 1
+      case "${mode:-1}" in 1|on) TS_UDP=on ;; 2|off) TS_UDP=off ;; 3|force) TS_UDP=force ;; *) return 1 ;; esac
+      if [ "$TS_UDP" != force ]; then
+        read_tty TS_HTTPHT "$(t 'HTTPHT 前端 URL（留空关闭）: ' 'HTTPHT frontend URL (blank to disable): ')" literal || return 1
+      fi
+      op=install ;;
+    2) nb_tsudoku_run status; return $? ;;
+    3) op="user-add" ;; 4) op="user-enable" ;; 5) op="user-disable" ;; 6) op="user-rotate" ;;
+    7) op="user-bandwidth" ;; 8) op="user-remove" ;; 9) op="set-port" ;; 10) op="set-endpoint" ;;
+    11) op=start ;; 12) op=stop ;; 13) op=doctor ;; 14) op=remove ;;
+    *) warn "$(t '无效选择' 'Invalid selection')"; return 1 ;;
+  esac
+  if [ "$op" != install ]; then
+    nb_splicore_menu_select tsudoku || return 1
+    selector="$NOBRAND_MENU_SELECTION_ID"
+  fi
+  case "$op" in
+    user-add) read_tty TS_USER "$(t '新用户名: ' 'New user: ')" literal || return 1 ;;
+    user-*) nb_tsudoku_pick_user "$selector" || return 1 ;;
+    set-port) read_tty PORT "$(t '监听端口: ' 'Listen port: ')" || return 1 ;;
+    set-endpoint)
+      read_tty ADVERTISE_HOST "$(t '展示地址: ' 'Advertised host: ')" literal || return 1
+      read_tty ADVERTISE_PORT "$(t '展示端口（留空跟随监听）: ' 'Advertised port (blank to follow listener): ')" || return 1
+      ADVERTISE_CLI=1 ;;
+  esac
+  case "$op" in
+    install|user-add|user-rotate)
+      read_tty TS_CREDENTIAL_FILE "$(t '客户端公开凭据文件路径（留空自动生成一次性显示的链接）: ' 'Public credential file (blank to issue a link shown once): ')" literal || return 1 ;;
+  esac
+  case "$op" in
+    install|user-add|user-bandwidth)
+      read_tty TS_BANDWIDTH "$(t '限速 下行,上行 Mbit/s，0 不限 [0,0]: ' 'Rate down,up Mbit/s, 0 unlimited [0,0]: ')" || return 1
+      TS_BANDWIDTH="${TS_BANDWIDTH:-0,0}" ;;
+  esac
+  nb_tsudoku_run "$op" "$selector"
+}
+
+tsudoku_menu_loop() {
+  local choice
+  while true; do
+    t '========== 原生 tsudoku / 实验性 ==========' '========== Native tsudoku / experimental =========='
+    t '  1) 新建节点与首个用户    2) 查看节点与用户' '  1) Install node and user    2) Show nodes and users'
+    t '  3) 添加用户              4) 启用用户' '  3) Add user                 4) Enable user'
+    t '  5) 禁用用户              6) 轮换用户密钥' '  5) Disable user             6) Rotate user key'
+    t '  7) 修改用户限速          8) 删除用户' '  7) Set bandwidth            8) Remove user'
+    t '  9) 修改监听端口         10) 修改展示地址' '  9) Change port             10) Change endpoint'
+    t ' 11) 启动节点             12) 停止节点' ' 11) Start node              12) Stop node'
+    t ' 13) 诊断                 14) 删除节点' ' 13) Doctor                  14) Delete node'
+    t '  0) 返回' '  0) Back'
+    read_tty choice "$(t '请选择 [0-14]: ' 'Choose [0-14]: ')" || return 0
+    [ "$choice" != 0 ] || return 0
+    nobrand_menu_run nb_tsudoku_menu_action "$choice"
   done
 }
 
@@ -19400,8 +20062,9 @@ nobrand_menu_loop() {
     t ' 17) 帮助 / CLI' ' 17) Help / CLI'
     t ' 18) 卸载 NoBrand-OneClick' ' 18) Uninstall NoBrand-OneClick'
     t ' 19) WireGuard 节点与设备' ' 19) WireGuard nodes and peers'
+    t ' 20) 原生 tsudoku（实验性）' ' 20) Native tsudoku (experimental)'
     t '  0) 退出' '  0) Exit'
-    read_tty choice "$(t '请选择 [0-19]: ' 'Choose [0-19]: ')" || return 0
+    read_tty choice "$(t '请选择 [0-20]: ' 'Choose [0-20]: ')" || return 0
     case "$choice" in
       1) menu_loop ;;
       2) snell_menu_loop ;;
@@ -19421,6 +20084,7 @@ nobrand_menu_loop() {
       16) nobrand_menu_run do_perf; menu_pause ;;
       17) nobrand_usage; menu_pause ;;
       19) wireguard_menu_loop ;;
+      20) tsudoku_menu_loop ;;
       18)
         YES=0
         set +e
@@ -19658,7 +20322,7 @@ nobrand_action_opens_interactive_menu() {
   case "${ACTION:-}" in
     menu|nobrand-mieru-menu|user-manage) return 0 ;;
     nobrand-snell) [ "${SNELL_ACTION:-menu}" = menu ] ;;
-    nobrand-socks5|nobrand-ss2022|nobrand-wg) [ "${NOBRAND_NATIVE_ACTION:-menu}" = menu ] ;;
+    nobrand-socks5|nobrand-ss2022|nobrand-tsudoku|nobrand-wg) [ "${NOBRAND_NATIVE_ACTION:-menu}" = menu ] ;;
     nobrand-hy2) [ "${HY2_ACTION:-menu}" = menu ] ;;
     nobrand-vless-sudoku) [ "${VLESS_SUDOKU_ACTION:-menu}" = menu ] ;;
     nobrand-forward) [ "${FORWARD_ACTION:-}" = menu ] ;;
@@ -19693,7 +20357,7 @@ main() {
   # the same lifecycle lock. Route before any legacy repair/download branch.
   if nobrand_ssh_confirmation_pending; then
     case "${ACTION:-}" in
-      nobrand-runtime|nobrand-wg|nobrand-snell|nobrand-ss2022|nobrand-socks5|nobrand-mieru-set-port|nobrand-tuic|nobrand-hy2|nobrand-vless-reality|nobrand-vless-sudoku|install|upgrade|reconfigure)
+      nobrand-runtime|nobrand-tsudoku|nobrand-wg|nobrand-snell|nobrand-ss2022|nobrand-socks5|nobrand-mieru-set-port|nobrand-tuic|nobrand-hy2|nobrand-vless-reality|nobrand-vless-sudoku|install|upgrade|reconfigure)
         nobrand_pending_ssh_confirmation_notice
         return 1
         ;;

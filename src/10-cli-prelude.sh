@@ -29,11 +29,13 @@ usage() {
   cat <<EOF
 NoBrand-OneClick ${SCRIPT_VERSION} / Splicore ${SPLICORE_VERSION}
 用法 / Usage: nobrand <protocol> <action> [options]
-协议 / Protocols: mieru, snell, hy2, tuic, vless-reality, vless-sudoku, socks5, ss2022, wg, ssh, forward
+协议 / Protocols: mieru, snell, hy2, tuic, vless-reality, vless-sudoku, socks5, ss2022, tsudoku, wg, ssh, forward
 Actions: install, show, status, doctor, start, stop, restart, uninstall
 Fresh install: [--port PORT] --advertise-host HOST -y
 Mieru: --protocol TCP|UDP|BOTH --user NAME --password VALUE --mtu 1400
 Mieru / SOCKS5: set-port --name NAME --port PORT
+tsudoku install [--name NAME] [--user USER] [--udp on|off|force] [--port PORT]
+  tsudoku user add|list|enable|disable|rotate|remove|bandwidth --name NAME [--user USER]
 WireGuard: wg install [--name NAME] [--peer DEVICE] [--subnet CIDR] [--port PORT]
   wg peer add|list|rename|enable|disable|rotate|remove|policy --name NAME [--peer DEVICE]
   wg export --name NAME --peer DEVICE [--format conf|qr|mihomo|sing-box|surge]
@@ -274,6 +276,60 @@ parse_nobrand_native_args() {
   esac
   ACTION="nobrand-$protocol"
   [ "$protocol" != mieru ] || ACTION="nobrand-mieru-set-port"
+  NOBRAND_ARGS_HANDLED=1
+}
+
+# Native tsudoku is distinct from the existing VLESS FinalMask Sudoku mode.
+parse_nobrand_tsudoku_args() {
+  local op="${1:-menu}" rc
+  [ "$#" -eq 0 ] || shift
+  if [ "$op" = user ]; then
+    op="user-${1:-list}"
+    [ "$#" -eq 0 ] || shift
+  fi
+  case "$op" in
+    help|-h|--help) ACTION=nobrand-help; NOBRAND_ARGS_HANDLED=1; return 0 ;;
+    menu|install|status|show|doctor|start|stop|remove|set-port|set-endpoint|user-list|user-add|user-enable|user-disable|user-rotate|user-bandwidth|user-remove) ;;
+    *) die "未知 tsudoku 操作: $op"; return 1 ;;
+  esac
+  NOBRAND_NATIVE_SELECTOR="" TS_USER="" TS_UDP=on TS_HTTPHT="" TS_CREDENTIAL_FILE="" TS_BANDWIDTH=""
+  while [ "$#" -gt 0 ]; do
+    case "$op:$1" in
+      menu:*) die 'tsudoku menu 不接受参数'; return 1 ;;
+      *:--name|install:--user|user-*:--user|install:--udp|install:--httpht|install:--credential-file|\
+      user-add:--credential-file|user-rotate:--credential-file|install:--bandwidth|user-add:--bandwidth|user-bandwidth:--bandwidth)
+        [ -n "${2:-}" ] && [[ "$2" != --* ]] || { die "$1 缺少参数"; return 1; }
+        case "$1" in
+          --name) NOBRAND_NATIVE_SELECTOR="$2" ;;
+          --user) [ "$op" != user-list ] || { die 'user list 只需要节点名'; return 1; }; TS_USER="$2" ;;
+          --udp) case "$2" in on|off|force) TS_UDP="$2" ;; *) die '--udp on|off|force'; return 1 ;; esac ;;
+          --httpht) TS_HTTPHT="$2" ;;
+          --credential-file) TS_CREDENTIAL_FILE="$2" ;;
+          --bandwidth) TS_BANDWIDTH="$2" ;;
+        esac
+        shift 2 ;;
+      install:--port|set-port:--port|install:--ingress-profile|install:--advertise-*|install:--dry-run|\
+      set-endpoint:--advertise-host|set-endpoint:--advertise-port|*:--yes|*:-y)
+        rc=0; parse_nobrand_common_option "$1" "${2:-}" || rc=$?
+        case "$rc" in 0) shift ;; 2) shift 2 ;; *) die "未知 tsudoku 参数: $1"; return 1 ;; esac ;;
+      *) die "未知 tsudoku 参数: $1"; return 1 ;;
+    esac
+  done
+  case "$op" in
+    menu|install|status|doctor) ;;
+    *) [ -n "$NOBRAND_NATIVE_SELECTOR" ] || { die '请用 --name 指定节点'; return 1; } ;;
+  esac
+  case "$op" in
+    install) [ "$TS_UDP" != force ] || [ -z "$TS_HTTPHT" ] || { die 'HTTPHT 源站需要 TCP，不能与 --udp force 同时使用'; return 1; } ;;
+    set-port) [ -n "$PORT" ] || { die '请指定 --port'; return 1; } ;;
+    set-endpoint) [ -n "$ADVERTISE_HOST" ] || { die '请指定 --advertise-host'; return 1; } ;;
+    user-list) ;;
+    user-*)
+      [ -n "$TS_USER" ] || { die '请用 --user 指定用户'; return 1; }
+      [ "$op" != user-bandwidth ] || [ -n "$TS_BANDWIDTH" ] || { die '请指定 --bandwidth 下行,上行'; return 1; } ;;
+  esac
+  NOBRAND_NATIVE_ACTION="$op"
+  ACTION=nobrand-tsudoku
   NOBRAND_ARGS_HANDLED=1
 }
 
@@ -860,6 +916,10 @@ detect_nobrand_entry() {
       shift
       parse_nobrand_snell_args "$@"
       ;;
+    tsudoku)
+      shift
+      parse_nobrand_tsudoku_args "$@"
+      ;;
     wg|wireguard)
       shift
       parse_nobrand_wg_args "$@"
@@ -932,7 +992,7 @@ detect_nobrand_entry() {
             NOBRAND_PROTOCOL_FILTER="${2:-}"
             if [ "$NOBRAND_PROTOCOL_FILTER" = wg ]; then NOBRAND_PROTOCOL_FILTER=wireguard; fi
             [ -n "$NOBRAND_PROTOCOL_FILTER" ] \
-              || die "--protocol 需要 mieru、snell、hy2、tuic、vless-reality、vless-sudoku、socks5、ss2022、wg、ssh 或 forward"
+              || die "--protocol 需要 mieru、snell、hy2、tuic、vless-reality、vless-sudoku、socks5、ss2022、tsudoku、wg、ssh 或 forward"
             shift 2
             ;;
           *) die "未知 nodes 参数: $1" ;;

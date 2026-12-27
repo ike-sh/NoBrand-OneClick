@@ -26,6 +26,8 @@ source "${SOURCE_ROOT}/src/18-core-nodes.sh"
 source "${SOURCE_ROOT}/src/19-splicore.sh"
 # shellcheck source=src/19-wireguard.sh
 source "${SOURCE_ROOT}/src/19-wireguard.sh"
+# shellcheck source=src/19-tsudoku.sh
+source "${SOURCE_ROOT}/src/19-tsudoku.sh"
 # shellcheck source=src/20-platform-mieru.sh
 source "${SOURCE_ROOT}/src/20-platform-mieru.sh"
 # shellcheck source=src/21-platform-xray-hy2.sh
